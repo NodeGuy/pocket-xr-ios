@@ -6,20 +6,23 @@ name: Screenshots
 on:
   workflow_dispatch:
 
+# The job token can only read the repository: no workflow here writes to it.
+permissions:
+  contents: read
+
 jobs:
   shots:
     runs-on: macos-26
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Use Xcode 26
         run: bash scripts/use-xcode-26.sh
 
       - name: Moonlight's copies and ALVR's core
         run: bash scripts/gen-moonlight.sh
 
-      - uses: actions/cache/restore@v4
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: Native/alvr/AlvrClientCore.xcframework
           key: alvr-ios-e8ca92b-${{ hashFiles('scripts/build-alvr.sh', 'Native/alvr/alvr-pocketxr.patch', 'Native/alvr/alvr_client_core.h') }}
@@ -97,7 +100,7 @@ jobs:
           done
           ls -la shots
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: app-store-screenshots

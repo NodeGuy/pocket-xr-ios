@@ -14,15 +14,19 @@ concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
+# The job token can only read the repository: no workflow here writes to it.
+permissions:
+  contents: read
+
 jobs:
   ios:
     # GitHub's Macs, or the self-hosted Mac named by the repository variable MAC_RUNNER (its label). Pull requests
-    # always stay on GitHub's: a stranger's pull request must never run on a home machine.
-    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-26' }}
+    # and anyone but the owner stay on GitHub's (a backstop only: a pull request can change this file, so the
+    # repository's approval setting for outside contributors is what keeps strangers off a home machine).
+    runs-on: ${{ github.event_name != 'pull_request' && github.actor == github.repository_owner && vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 35
     steps:
-      - uses: actions/checkout@v4
-
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Use Xcode 26
         run: bash scripts/use-xcode-26.sh
 
@@ -39,7 +43,7 @@ jobs:
           .build/checks/core-checks
 
       - name: ALVR's client core for PC VR (made by the ALVR workflow)
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: Native/alvr/AlvrClientCore.xcframework
           key: alvr-ios-e8ca92b-${{ hashFiles('scripts/build-alvr.sh', 'Native/alvr/alvr-pocketxr.patch', 'Native/alvr/alvr_client_core.h') }}
@@ -206,7 +210,7 @@ jobs:
         continue-on-error: true
         run: jq -e '.pc.audioDecoded > 100' out/space.json
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: simulator-results

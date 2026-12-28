@@ -7,12 +7,16 @@ on:
     branches: [claude/project-thread-wa7z97]
     paths: [store/appstore/screenshots/**, store/appstore/upload_screenshots.py, .github/workflows/appstore-screenshots.yml]
 
+# The job token can only read the repository: no workflow here writes to it.
+permissions:
+  contents: read
+
 jobs:
   upload:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Upload
         env:
           ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}

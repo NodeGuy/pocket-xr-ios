@@ -6,6 +6,10 @@ name: App Store Connect check
 on:
   workflow_dispatch:
 
+# The job token can only read the repository: no workflow here writes to it.
+permissions:
+  contents: read
+
 jobs:
   check:
     runs-on: ubuntu-latest
