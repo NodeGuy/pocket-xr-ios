@@ -27,7 +27,7 @@ jobs:
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Use Xcode 26
+      - name: Use Xcode 26 or newer
         run: bash scripts/use-xcode-26.sh
 
       - name: Make Moonlight's three copies (PC screens)
@@ -101,7 +101,9 @@ jobs:
             (for i in $(seq 1 250); do "$HOST" --host-pin 4321 >/dev/null 2>&1 || true; sleep 2; done) &
             PC_ARGS=(-PXRPcAddress 127.0.0.1:50989 -PXRPcAddress2 127.0.0.1:51989 -PXRPcPin 4321)
           fi
-          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-26")) | .value[] | select(.name | test("^iPhone"))][0].udid')
+          # The newest iOS 26 or later runtime's first iPhone (GitHub's Macs have 26; a self-hosted Mac may be newer).
+          UDID=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS-(2[6-9]|[3-9][0-9])")) | {v: (.key | capture("iOS-(?<a>[0-9]+)-(?<b>[0-9]+)") | (.a | tonumber) * 100 + (.b | tonumber)), d: .value[]} | select(.d.name | test("^iPhone"))] | sort_by(-.v) | .[0].d.udid // empty')
+          if [ -z "$UDID" ]; then echo "No iPhone Simulator with iOS 26 or later: install one in Xcode, Settings, Components."; exit 1; fi
           xcrun simctl list runtimes
           echo "$(date +%T) Simulator $UDID"
           echo "UDID=$UDID" >> "$GITHUB_ENV"
