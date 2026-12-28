@@ -304,6 +304,7 @@ struct SetupCheckView: View {
         glasses = g
         if GlassesChoice.oneFamily.contains(g) { Probe.shared.setAxes(.one, picked: true, model: g) }
         if g == "aura" { Probe.shared.setAxes(.aura, picked: true, model: g) }
+        SpaceController.shared.useGlassesFov()
     }
 
     private var steps: [String] {
