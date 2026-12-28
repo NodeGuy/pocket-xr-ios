@@ -39,7 +39,7 @@ jobs:
         run: |
           set -euo pipefail
           APP=build/Build/Products/Release-iphonesimulator/PocketXR.app
-          ID=com.hayeco.pocketxr.ios
+          ID=com.nodeguy.pocketxr.ios
           mkdir -p shots
           # pick NAME-REGEX RUNTIME-REGEX: the first available Simulator matching both, or nothing.
           pick() { xcrun simctl list devices available -j | jq -r --arg re "$1" --arg rt "$2" '[.devices | to_entries[] | select(.key | test($rt)) | .value[] | select(.name | test($re))][0].udid // empty'; }

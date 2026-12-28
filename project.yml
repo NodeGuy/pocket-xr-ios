@@ -1,7 +1,7 @@
 # XcodeGen spec for the Pocket XR iOS app: `xcodegen generate` makes PocketXR.xcodeproj (not kept in git).
 name: PocketXR
 options:
-  bundleIdPrefix: com.hayeco
+  bundleIdPrefix: com.nodeguy
   deploymentTarget:
     iOS: "17.0"
   createIntermediateGroups: true
@@ -11,7 +11,7 @@ settings:
     SWIFT_VERSION: "5.0"
     MARKETING_VERSION: "0.2.6"
     CURRENT_PROJECT_VERSION: "1"
-    DEVELOPMENT_TEAM: N9A4U4NP67
+    DEVELOPMENT_TEAM: K9L3697675
     CODE_SIGN_STYLE: Automatic
 packages:
   PocketXRCore:
@@ -31,7 +31,7 @@ targets:
         product: PXRAlvr
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: com.hayeco.pocketxr.ios
+        PRODUCT_BUNDLE_IDENTIFIER: com.nodeguy.pocketxr.ios
         PRODUCT_NAME: PocketXR
         TARGETED_DEVICE_FAMILY: "1,2"
         # ALVR's client core is built for Apple silicon only (scripts/build-alvr.sh): no Intel Simulator.
