@@ -620,6 +620,14 @@ final class SpaceController: ObservableObject {
         changed()
     }
 
+    /// The Space's field of view for the glasses picked (GlassesChoice.fovYDeg), logged when it changes.
+    func useGlassesFov() {
+        let fov = GlassesChoice.fovYDeg
+        guard view.fovYDeg != fov else { return }
+        view.fovYDeg = fov
+        AppLog.line(String(format: "space: field of view %.1f deg tall, for the %@", fov, GlassesChoice.model))
+    }
+
     func setFollow(_ on: Bool) {
         tracking.trackingMode = on ? .smoothFollow : .bodyAnchor
         changed()

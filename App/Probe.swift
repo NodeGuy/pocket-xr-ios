@@ -44,6 +44,20 @@ enum GlassesChoice {
     static var axes: HeadFusion.Axes { oneFamily.contains(model) ? .one : .aura }
     static var picked: Bool { UserDefaults.standard.bool(forKey: pickedKey) }
 
+    /// The glasses' vertical field of view for the Space, degrees, by the pick: the Aura's measured 38, else the
+    /// published diagonal the core uses for the model (GlassesOptics: One Pro and Pro+ 57, Air 46, the One, 1S and
+    /// anything else 50). iOS can't read the glasses' model, so until this the Space was drawn at the Aura's 38 on every
+    /// pair: on a One or 1S (about 26 degrees tall) a head-tracked window then turned less than the head and slid with it.
+    static var fovYDeg: Double {
+        switch model {
+        case "aura": return GlassesOptics.auraFovYDeg
+        case "onepro", "oneproplus": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.oneProDiagonalDeg)
+        case "one": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.oneDiagonalDeg)
+        case "air": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.airDiagonalDeg)
+        default: return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.unknownDiagonalDeg)
+        }
+    }
+
     /// Android 1.6.24's GlassesModel.defaultMountPitchDeg: the sensor's usual tilt in the frame, degrees. The One Pro's
     /// is a tester's saved level (thejoeba, issue 30), the One Pro+'s the middle of its tester's readings.
     static func mountPitchDeg(_ m: String) -> Double {
@@ -131,6 +145,7 @@ final class Probe: @unchecked Sendable {
         lock.unlock()
         DispatchQueue.main.async { [weak self] in self?.onChange?(s) }
         if mountChanged { AppLog.line("probe: the sensor's tilt in the frame is \(mount) deg (\(GlassesChoice.model))") }
+        DispatchQueue.main.async { MainActor.assumeIsolated { SpaceController.shared.useGlassesFov() } }
         guard changed else { return }
         AppLog.line("probe: sensor axes set to \(a == .aura ? "Aura" : "One family")\(picked ? " (picked)" : "")")
         DispatchQueue.main.async { MainActor.assumeIsolated { GlassesControl.shared.use(one: a == .one) } }

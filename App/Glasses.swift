@@ -122,7 +122,7 @@ final class GlassesRootController: UIViewController {
         spaceContainer.frame = view.bounds
         spaceContainer.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         view.addSubview(spaceContainer)
-        SpaceController.shared.view.fovYDeg = GlassesOptics.auraFovYDeg
+        SpaceController.shared.useGlassesFov()
         SpaceController.shared.attachGlasses(spaceContainer)
         watch = AppModel.shared.$testPicture.sink { [weak self] on in self?.showPicture(on) }
     }
