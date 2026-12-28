@@ -49,6 +49,7 @@ final class GlassesControl {
             AppLog.line("glasses: Steady mode was on before the link: asking the glasses for it now")
             c.setSteady(true)
         }
+        if sceneMode { c.setSceneMode(true) }
         // 0.2.1 (Android 1.1.9, issue 31; the first iPhone report): the One's own Anchor mode turns the picture back a
         // second time, so its setup steps show by themselves the first time a One family pair is found.
         if GlassesSetup.showOnPlug(family: glasses.family, seen: UserDefaults.standard.bool(forKey: GlassesSetup.seenKey)),
@@ -70,6 +71,13 @@ final class GlassesControl {
 
     /// Steady mode in the glasses (Ultrawide and their Spatial Anchor). Nothing is sent without the control link.
     func setSteady(_ on: Bool) { control?.setSteady(on) }
+
+    /// Host render's scene mode (HostRender); kept for a control link that starts later.
+    private var sceneMode = false
+    func setSceneMode(_ on: Bool) {
+        sceneMode = on
+        control?.setSceneMode(on)
+    }
 
     var linked: Bool { control != nil && state.link }
 

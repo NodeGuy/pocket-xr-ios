@@ -7,7 +7,7 @@ import Foundation
 /// requests) and a protobuf with the request in field 3 and the answer in field 4 (answer field 1 = result, 0 for done;
 /// field 2 = the value; field 3 = a second value).
 ///
-/// Only commands Pocket XR has proven on the Aura are here, and `sendable` refuses anything else.
+/// Only commands Pocket XR has proven on the Aura (or, for host render, xreal-spatial-desk on a 1S) are here, and `sendable` refuses anything else.
 /// Never 10079 (EDID), never 10325 to 10328 (firmware update), never a guessed id.
 public enum ControlWire {
     public static let host = "169.254.2.1"
@@ -23,13 +23,17 @@ public enum ControlWire {
     public static let spaceMode = 10284 // set { 1: mode }: 1 follow
     public static let spaceFollow = 1
     public static let recenter = 10279 // empty request: in Ultrawide the glasses bring their canvas in front
+    /// Host render's scene mode (0x2829): { 1: 1 } on, an empty request off. From xreal-spatial-desk, proven on a 1S on
+    /// firmware 2.1.0 (HostRender). It tells the glasses' system host render is on (their menu stops, their own recentre
+    /// refuses); the frames' records switch the picture itself.
+    public static let sceneMode = 10281
 
     public static let sendable: Set<Int> = [
         heartbeat, stereoGet, stereoSet, ultrawideGet, ultrawideSet, sizeRange, sizeGet, sizeSet,
-        anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode,
+        anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode,
     ]
     public static let forbidden: Set<Int> = [10079, 10325, 10326, 10327, 10328]
-    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode]
+    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode]
 
     public enum WireError: Error { case notSendable(Int) }
 
@@ -151,6 +155,7 @@ public enum ControlWire {
     public static func followFrame(_ id: UInt32) throws -> [UInt8] { try rpc(spaceMode, id, pbVarint(1, spaceFollow)) }
     /// Recentre in Ultrawide (10279, an empty request): the glasses bring their own canvas in front of the head.
     public static func recenterFrame(_ id: UInt32) throws -> [UInt8] { try rpc(recenter, id) }
+    public static func sceneModeFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(sceneMode, id, pbVarint(1, on ? 1 : 0)) }
 
     /// Any screen size outside this is not believed, whatever range the glasses answer (Pocket XR's
     /// SCREEN_SIZE_LOWEST and SCREEN_SIZE_HIGHEST).

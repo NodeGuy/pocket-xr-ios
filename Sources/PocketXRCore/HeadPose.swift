@@ -100,6 +100,7 @@ public final class HeadPose: @unchecked Sendable {
     private var rateMarkTime: Double?
     private var rateMarkSamples: Int = 0
     private var perSecond: Int = 0
+    private var tap: ((HeadSample) -> Void)?
 
     public init(fusion: HeadFusion) {
         self.fusion = fusion
@@ -124,7 +125,16 @@ public final class HeadPose: @unchecked Sendable {
             hasSample = true
         }
         samples += 1
+        let t = tap
         lock.unlock()
+        t?(s)
+    }
+
+    /// Every fused sample is also handed to [receiver], on the reader's thread, in the frame drawPose draws in (host
+    /// render streams them to the glasses). nil stops it.
+    public func setTap(_ receiver: ((HeadSample) -> Void)?) {
+        lock.lock(); defer { lock.unlock() }
+        tap = receiver
     }
 
     /// The orientation to draw the next frame with (head relative to the recentred forward; x right, y up, z back),

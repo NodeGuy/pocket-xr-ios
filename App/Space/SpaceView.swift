@@ -117,6 +117,8 @@ final class SpaceView: UIView {
     private var noticeTimer: Timer?
     /// What is behind the windows (Android 1.6.37), drawn first.
     private let wallpaper = WallpaperLayer()
+    /// Host render's record over the top rows of the glasses' picture, over everything (HostRenderRecord).
+    private let record = HostRenderRecord()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -176,6 +178,7 @@ final class SpaceView: UIView {
         snapPreview.isHidden = true
         snapPreview.isUserInteractionEnabled = false
         front.addSubview(snapPreview)
+        layer.addSublayer(record)
     }
 
     /// Shows [text] in the middle of the view for [seconds].
@@ -395,6 +398,7 @@ final class SpaceView: UIView {
         if !dock.isHidden { dock.show(c.dockTiles(), hovered: c.dockHover) }
         if drawsFlat {
             drawFlat(windows: windows, focused: focused, pointer: pointer, hovering: hovering)
+            record.hide()
             CATransaction.commit()
             return
         }
@@ -466,7 +470,25 @@ final class SpaceView: UIView {
             pointerRing.position = pt
             pointerRing.opacity = hovering ? 1 : 0.55
         }
+        placeRecord(head: head)
         CATransaction.commit()
+    }
+
+    /// Host render: the frame's record, the pose it was just drawn from, over the top rows of the glasses' picture.
+    /// Only on the glasses' own screen, in one picture (2D), while host render runs; else none, and the glasses show the
+    /// frame as an ordinary picture.
+    private func placeRecord(head: Quat) {
+        guard SpaceController.shared.hostRenderActive, !sideBySide, let w = window, w.screen != UIScreen.main else {
+            record.hide()
+            return
+        }
+        // The projection's own half angle tangents (projection()), for the whole picture: the glasses skip the record's
+        // rows themselves.
+        let b = eye.bounds
+        let tanY = tan(fovYDeg / 2 * .pi / 180)
+        let tanX = tanY * Double(max(b.width, 1) / max(b.height, 1))
+        record.show(head: head, tanX: tanX, tanY: tanY, named: HostRenderLink.shared.fed,
+                    origin: convert(CGPoint.zero, from: nil), widthPt: w.bounds.width, scale: w.screen.scale)
     }
 }
 

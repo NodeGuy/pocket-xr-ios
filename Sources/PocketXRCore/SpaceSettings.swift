@@ -218,6 +218,9 @@ public struct SpaceSettings: Codable, Equatable, Sendable {
     public var stillLock = true
     /// The glasses' display delay the pose is predicted across, milliseconds.
     public var displayDelayMs = 8.0
+    /// Host render (experimental, XREAL One family): the glasses hold the Space still themselves, from the pose each
+    /// frame carries and the head poses the app streams to them (HostRender). 2D only while on.
+    public var hostRender = false
     /// Turning the head slides the row of screens (Smooth Follow and Steady mode).
     public var headScroll = false
     /// The pointer jumps to the screen you look at when it is on another screen.
@@ -369,6 +372,7 @@ public struct SpaceSettings: Codable, Equatable, Sendable {
         drawSmoothing = try c.decodeIfPresent(Bool.self, forKey: .drawSmoothing) ?? d.drawSmoothing
         stillLock = try c.decodeIfPresent(Bool.self, forKey: .stillLock) ?? d.stillLock
         displayDelayMs = try c.decodeIfPresent(Double.self, forKey: .displayDelayMs) ?? d.displayDelayMs
+        hostRender = try c.decodeIfPresent(Bool.self, forKey: .hostRender) ?? d.hostRender
         headScroll = try c.decodeIfPresent(Bool.self, forKey: .headScroll) ?? d.headScroll
         pointerFollowsHead = try c.decodeIfPresent(Bool.self, forKey: .pointerFollowsHead) ?? d.pointerFollowsHead
         glassesTaps = try c.decodeIfPresent(Bool.self, forKey: .glassesTaps) ?? d.glassesTaps

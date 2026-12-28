@@ -1,0 +1,144 @@
+import Foundation
+
+/// Host render: the XREAL One family's glasses hold still what the app draws, as XREAL's own SDK has them do.
+///
+/// Ported from xreal-spatial-desk (Pablo Collantes, MIT; tools/linux/desk/hostrender.c and tools/linux/hostrender.py
+/// at 2a5f88e, credited in README.md), which worked it out from the One and 1S firmware 2.1.0 and proved it on a
+/// 1S (its docs/research/notes-lsr-host-render.md, 30 Nov 2026). Two parts:
+///
+/// - **The record.** Every frame carries, in its top two rows, the head pose it was drawn from (a protobuf
+///   FrameEmbeddedInfo written as a pixel code). A frame whose record the glasses read puts them in host render by
+///   itself; a frame without one takes them out at once, and is shown as an ordinary picture.
+/// - **The poses.** In host render the glasses stop their own trackers and take the app's head poses, streamed to
+///   their "remote" tracker on the control port (device message 0x2AF8), on their own IMU's clock. They carry the
+///   newest pose on to each 32-line strip of the display with their 1 kHz IMU and turn the strip from the pose in the
+///   record to that one, so what the app drew lands where the head is when the strip lights up: the app's latency and
+///   prediction errors drop out.
+///
+/// Rotation only (the remote tracker's 3DoF consumer), one picture for both eyes (2D), the warp's plane far away, as
+/// XREAL's SDK sends it. Pure: the bytes only; the app sends and draws them.
+public enum HostRender {
+    /// The device message that carries the poses and render messages (11000), not an RPC.
+    public static let deviceMessage = 0x2AF8
+    /// The device message's category for the perception plugins (the poses).
+    static let perception: UInt64 = 0x10
+    /// The device message's category for render messages (glasses mode).
+    static let rendering: UInt64 = 32
+    /// The tracker the poses go to.
+    static let remote = "nr_perception_head_tracking_remote"
+    /// The remote tracker's 3DoF consumer: poses with times in ns on the IMU's clock.
+    static let definition3DoF: UInt64 = 1
+    /// Any value; the GUID's low part (field 5) is the definition. xreal-spatial-desk's.
+    static let guidHigh: UInt64 = 0x5844_4553_0000_0001
+    /// Render message 205, glasses mode 2 (LSR, the late warp), as XREAL's software sends it.
+    static let setGlassesMode = 205
+    static let lsr: UInt8 = 2
+
+    /// The record's rows, the same row in both.
+    public static let recordRows = 2
+    static let pixelsPerByte = 9
+    static let framing = 4
+    static let magic: UInt32 = 0x5AF4_8B7B
+    static let magicLow: UInt32 = 0xB2DC_F8E6
+    /// warp_mode 2: the full late warp.
+    static let warpPlane: UInt64 = 2
+    /// The warp's plane, metres ahead. XREAL's SDK sends 100 km: the warp turns the picture and nothing else. Nearer,
+    /// the glasses shift each eye for a plane that near, which a picture drawn once from between the eyes doesn't match.
+    static let planeFarM: Float = 100_000
+
+    // MARK: protobuf, as much as the two messages need
+
+    /// Zero is left out, as proto3 and the glasses' parser expect.
+    static func pbVarint(_ field: Int, _ v: UInt64) -> [UInt8] {
+        v == 0 ? [] : ControlWire.varint(UInt64(field << 3)) + ControlWire.varint(v)
+    }
+
+    /// x y z w, the glasses' order.
+    static func rotation(_ q: Quat) -> [UInt8] {
+        ControlWire.pbFloat(1, Float(q.x)) + ControlWire.pbFloat(2, Float(q.y)) +
+            ControlWire.pbFloat(3, Float(q.z)) + ControlWire.pbFloat(4, Float(q.w))
+    }
+
+    /// A Transform: an empty position (rotation only) and the rotation.
+    static func transform(_ q: Quat) -> [UInt8] {
+        ControlWire.pbMessage(1, []) + ControlWire.pbMessage(2, rotation(q))
+    }
+
+    static func le32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: v >> (8 * UInt32($0))) } }
+    static func be32(_ v: UInt32) -> [UInt8] { (0..<4).map { UInt8(truncatingIfNeeded: v >> (8 * UInt32(3 - $0))) } }
+    static func le64(_ v: UInt64) -> [UInt8] { (0..<8).map { UInt8(truncatingIfNeeded: v >> (8 * UInt64($0))) } }
+
+    /// A device message: the 32-byte little endian header (category at 0, the description's length at 16, the
+    /// message's at 28), the description, the message; framed as any control frame.
+    static func device(category: UInt64, description: String, message: [UInt8]) -> [UInt8] {
+        let desc = Array(description.utf8)
+        var head = [UInt8](repeating: 0, count: 32)
+        head.replaceSubrange(0..<8, with: le64(category))
+        head.replaceSubrange(16..<20, with: le32(UInt32(desc.count)))
+        head.replaceSubrange(28..<32, with: le32(UInt32(message.count)))
+        let body = head + desc + message
+        return ControlWire.header(deviceMessage, body.count) + body
+    }
+
+    // MARK: the poses
+
+    /// One head pose for the glasses' remote tracker: head -> world [q] (x right, y up, z back, the Space's own frame:
+    /// the same as the records'), taken at [deviceNs] on the glasses' IMU clock (the sample's own stamp).
+    /// PerceptionMsg {1 GUID {1, 2 definition}, 3 definition, 4 DevicePose {1 Transform, 2 time}}; type 0, a pose.
+    public static func poseFrame(_ q: Quat, deviceNs: UInt64) -> [UInt8] {
+        let guid = pbVarint(1, guidHigh) + pbVarint(2, definition3DoF)
+        let pose = ControlWire.pbMessage(1, transform(q)) + pbVarint(2, deviceNs)
+        let msg = ControlWire.pbMessage(1, guid) + pbVarint(3, definition3DoF) + ControlWire.pbMessage(4, pose)
+        return device(category: perception, description: remote, message: msg)
+    }
+
+    /// Glasses mode LSR (render message 205 in a device message), as XREAL's software sends it before host render.
+    /// The 1S is in it already. No answer comes.
+    public static func lateWarpFrame() -> [UInt8] {
+        let inner = ControlWire.header(setGlassesMode, 2) + [0x18, lsr]
+        return device(category: rendering, description: "", message: inner)
+    }
+
+    // MARK: the record
+
+    /// FrameEmbeddedInfo for one picture for both eyes (buffer mode 0): the pose [q] the frame was drawn from, the half
+    /// angle tangents of the whole picture [tanX] x [tanY] (signed for the glasses: left < 0 < right, bottom < 0 < top;
+    /// they skip the record's rows themselves), the plane far away, [poseNs] when the pose holds on the glasses' clock
+    /// (their latency statistics only), frame number [frame]. [named]: the GUID that hands the glasses' warp to the
+    /// remote tracker; without it they warp with no pose and [q] must be no turn. Framed: magic, length (big endian),
+    /// magic's low word, the protobuf.
+    public static func record(_ q: Quat, tanX: Float, tanY: Float, poseNs: UInt64, frame: UInt64, named: Bool) -> [UInt8] {
+        let pose = transform(q)
+        let fov = ControlWire.pbFloat(1, -tanX) + ControlWire.pbFloat(2, tanX) + ControlWire.pbFloat(3, tanY) + ControlWire.pbFloat(4, -tanY)
+        let point = ControlWire.pbFloat(3, -planeFarM)
+        let normal = ControlWire.pbFloat(3, 1)
+        let eye = ControlWire.pbMessage(2, pose) + ControlWire.pbMessage(3, fov) + ControlWire.pbMessage(4, point) + ControlWire.pbMessage(5, normal)
+        var body = pbVarint(3, warpPlane) + pbVarint(7, poseNs)
+        if named { body += pbVarint(4, guidHigh) + pbVarint(5, definition3DoF) }
+        body += ControlWire.pbMessage(8, eye) + pbVarint(9, frame)
+        return le32(magic) + be32(UInt32(body.count)) + le32(magicLow) + body
+    }
+
+    /// [payload] as one RGBA row [width] pixels wide, black after it: 9 pixels a byte, bit 0 leftmost, white for a one,
+    /// then a parity pixel, white when the byte has an even number of ones; framed as [length low] [length high]
+    /// [low + high + 0x3F] payload [sum]. nil if it doesn't fit.
+    public static func row(_ payload: [UInt8], width: Int) -> [UInt8]? {
+        let n = payload.count
+        guard width > 0, n <= width / pixelsPerByte - framing else { return nil }
+        var out = [UInt8](repeating: 0, count: width * 4)
+        for i in 0..<width { out[i * 4 + 3] = 255 }
+        var framed = [UInt8(truncatingIfNeeded: n), UInt8(truncatingIfNeeded: n >> 8), UInt8(truncatingIfNeeded: n + (n >> 8) + 0x3F)]
+        framed += payload
+        framed.append(UInt8(truncatingIfNeeded: payload.reduce(0) { $0 + Int($1) }))
+        func white(_ px: Int) { out[px * 4] = 255; out[px * 4 + 1] = 255; out[px * 4 + 2] = 255 }
+        for (i, byte) in framed.enumerated() {
+            var ones = 0
+            for bit in 0..<8 where byte >> bit & 1 == 1 {
+                white(i * pixelsPerByte + bit)
+                ones += 1
+            }
+            if ones % 2 == 0 { white(i * pixelsPerByte + 8) }
+        }
+        return out
+    }
+}

@@ -78,7 +78,14 @@ final class Probe: @unchecked Sendable {
     private var fusion = HeadFusion(axes: GlassesChoice.axes, mountPitchDeg: GlassesChoice.mountPitchDeg(GlassesChoice.model))
     /// The drawing pose: prediction to the frame's light, draw smoothing, the Still lock, Smooth Follow (the same
     /// chain as on the Mac and Steam Deck, PocketXRCore's HeadPose).
-    private lazy var pose = HeadPose(fusion: fusion)
+    private lazy var pose = Probe.makePose(fusion)
+
+    /// A HeadPose whose every sample also goes to host render's pose stream (sent only while it streams).
+    private static func makePose(_ f: HeadFusion) -> HeadPose {
+        let p = HeadPose(fusion: f)
+        p.setTap { s in HostRenderLink.shared.take(s) }
+        return p
+    }
 
     /// Called on the main queue whenever the state changes, at most about 30 times a second.
     var onChange: ((ProbeState) -> Void)?
@@ -115,7 +122,7 @@ final class Probe: @unchecked Sendable {
         mountDeg = mount
         if changed || mountChanged {
             fusion = HeadFusion(axes: a, mountPitchDeg: mount)
-            pose = HeadPose(fusion: fusion)
+            pose = Probe.makePose(fusion)
             state.yawMinDeg = 0
             state.yawMaxDeg = 0
         }

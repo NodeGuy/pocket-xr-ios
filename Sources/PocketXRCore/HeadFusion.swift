@@ -11,12 +11,15 @@ public struct HeadSample: Equatable, Sendable {
     public var hostTime: Double
     /// How many recentres the fusion has made: a change means the orientation's frame jumped.
     public var recentres: Int
+    /// The glasses' own stamp for the sample, ns on their IMU clock (host render sends its poses on it); 0 if unknown.
+    public var deviceNs: UInt64
 
-    public init(orientation: Quat, rate: SIMD3<Double>, hostTime: Double, recentres: Int) {
+    public init(orientation: Quat, rate: SIMD3<Double>, hostTime: Double, recentres: Int, deviceNs: UInt64 = 0) {
         self.orientation = orientation
         self.rate = rate
         self.hostTime = hostTime
         self.recentres = recentres
+        self.deviceNs = deviceNs
     }
 }
 
@@ -149,7 +152,8 @@ public final class HeadFusion: @unchecked Sendable {
         if integrate(s, g, a) {
             let host: Int64 = clock.toHost(deviceNs: Int64(bitPattern: s.timestampNs), arrivedNs: Int64(arrived * 1e9))
             let made = HeadSample(
-                orientation: (ref.conjugate * display).normalized, rate: mount.conjugate.rotate(lastGyro), hostTime: Double(host) / 1e9, recentres: recentres
+                orientation: (ref.conjugate * display).normalized, rate: mount.conjugate.rotate(lastGyro), hostTime: Double(host) / 1e9, recentres: recentres,
+                deviceNs: s.timestampNs
             )
             newest = made
             out = made

@@ -59,7 +59,7 @@ public final class SettingsControl: @unchecked Sendable {
     /// How long the screen size is waited for in Ultrawide before Steady mode goes on without changing it.
     static let steadySizeWaitS = 6.0
 
-    private enum Job { case apply, restore(() -> Void), steady(Bool), recentre }
+    private enum Job { case apply, restore(() -> Void), steady(Bool), recentre, sceneMode(Bool) }
 
     private let glasses: Glasses
     private let onState: @Sendable (State) -> Void
@@ -163,6 +163,30 @@ public final class SettingsControl: @unchecked Sendable {
         jobsLock.unlock()
     }
 
+    /// Host render (HostRender): tells the glasses' system it is on or off (scene mode, 0x2829). Sent again on each new
+    /// link while on. An earlier request still waiting is replaced.
+    public func setSceneMode(_ on: Bool) {
+        jobsLock.lock()
+        sceneWanted = on
+        jobs.removeAll(where: { (j: Job) -> Bool in
+            if case .sceneMode = j { return true }
+            return false
+        })
+        jobs.append(.sceneMode(on))
+        jobsLock.unlock()
+    }
+
+    /// Host render is asked for (jobsLock), and whether scene mode 1 was sent on this link (settings thread).
+    private var sceneWanted = false
+    private var sceneSent = false
+
+    private func sendSceneMode(_ on: Bool) {
+        guard let l = link, !l.closed else { return }
+        if !on && !sceneSent { return }
+        _ = try? l.request("scene mode \(on ? 1 : 0), host render \(on ? "on" : "off")") { try ControlWire.sceneModeFrame($0, on: on) }
+        sceneSent = on
+    }
+
     public func stop() {
         jobsLock.lock(); stopped = true; jobsLock.unlock()
         link?.close()
@@ -211,6 +235,7 @@ public final class SettingsControl: @unchecked Sendable {
             case .steady(let on):
                 if on { enterSteady(fromUser: true) } else { leaveSteady(quitting: false) }
             case .recentre: recentreNow()
+            case .sceneMode(let on): sendSceneMode(on)
             }
             state.busy = false
             publish()
@@ -243,8 +268,10 @@ public final class SettingsControl: @unchecked Sendable {
             let mode: ControlWire.Answer? = l.get(ControlWire.spaceModeGet)
             plog("settings: the One's space mode (10421, read only): \(mode.map { "result \($0.result), value \($0.flag)" } ?? "no answer")")
         }
-        jobsLock.lock(); let quitting = leaving; jobsLock.unlock()
+        jobsLock.lock(); let quitting = leaving; let scene = sceneWanted; jobsLock.unlock()
+        sceneSent = false
         if queueApply && !quitting { enqueue(.apply) }
+        if scene && !quitting { enqueue(.sceneMode(true)) }
         return true
     }
 
@@ -746,6 +773,7 @@ public final class SettingsControl: @unchecked Sendable {
 
     private func restoreGlasses() {
         guard let first = link, !first.closed else { return }
+        sendSceneMode(false)
         var changed = false
         if steadyWanted || steadyHeld {
             leaveSteady(quitting: true)

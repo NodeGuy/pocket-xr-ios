@@ -56,3 +56,9 @@ stream's set-up follow Pocket XR for Windows, itself ported from moonlight-andro
 
 PC VR uses [ALVR](https://github.com/alvr-org/ALVR)'s client core (MIT), version 21.0.0-dev14 with Pocket XR for
 Android's patch, built by `scripts/build-alvr.sh`.
+
+"Glasses hold the Space" (host render, experimental) follows
+[xreal-spatial-desk](https://github.com/pablo-collantes/xreal-spatial-desk) by Pablo Collantes (MIT), at 2a5f88e:
+its frame record, pose stream and scene mode (`tools/linux/desk/hostrender.c`, `tools/linux/hostrender.py`), worked
+out from the XREAL One and 1S firmware 2.1.0. `HostRenderTests` checks the bytes against its encoder. Its licence:
+`docs/licenses/xreal-spatial-desk-MIT.txt`.

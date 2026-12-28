@@ -105,6 +105,10 @@ struct SettingsView: View {
                 CardDivider()
                 ToggleRow(symbol: "scope", title: L("Head tracking"),
                           isOn: Binding(get: { space.tracking.headTracking }, set: { space.setHeadTracking($0) }))
+                CardDivider()
+                ToggleRow(symbol: "lock.rotation", title: L("Glasses hold the Space"),
+                          subtitle: L("Experimental, XREAL One and 1S: the glasses steady the windows themselves. 2D while on."),
+                          isOn: Binding(get: { space.tracking.hostRender }, set: { space.setHostRender($0) }))
             }
             .themedCard(padding: 14)
             VStack(spacing: 6) {

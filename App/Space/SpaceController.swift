@@ -196,6 +196,35 @@ final class SpaceController: ObservableObject {
 
     var tracked: Bool { !steady && !desktop && tracking.headTracking && Probe.shared.snapshot.link == .streaming }
 
+    /// Host render (HostRender) is asked for: the setting, on glasses of the One family (proven on a 1S).
+    var hostRenderWanted: Bool { tracking.hostRender && Probe.shared.snapshot.axesOne }
+
+    /// Host render runs now: asked for, and the Space head tracked in the room (not Smooth Follow, whose windows follow
+    /// the head, which the glasses would undo). Each frame then carries its record and the head's poses stream.
+    var hostRenderActive: Bool { hostRenderWanted && tracked && tracking.trackingMode != .smoothFollow }
+    private var hostRenderWasActive = false
+    private var hostRenderStatsAt = 0.0
+
+    /// Starts or stops host render's pose stream and scene mode as it comes and goes; every 10 s a line of its poses.
+    private func keepHostRender(now: Double) {
+        let on = hostRenderActive
+        if on != hostRenderWasActive {
+            hostRenderWasActive = on
+            if on { HostRenderLink.shared.start() } else { HostRenderLink.shared.stop() }
+            GlassesControl.shared.setSceneMode(on)
+            hostRenderStatsAt = now
+            _ = HostRenderLink.shared.takeStats()
+            AppLog.line(on ? "host render: on, the glasses hold the Space (2D, their late warp with the app's poses)" : "host render: off")
+        }
+        if on, now - hostRenderStatsAt >= 10 {
+            let st = HostRenderLink.shared.takeStats()
+            AppLog.line(String(format: "host render: %.0f s: %d poses sent (%.0f/s), %d not sent; %@", now - hostRenderStatsAt, st.sent,
+                               Double(st.sent) / (now - hostRenderStatsAt), st.failed,
+                               HostRenderLink.shared.fed ? "the glasses warp with them" : "not reaching the glasses, frames shown as drawn"))
+            hostRenderStatsAt = now
+        }
+    }
+
     /// Desktop mode on glasses with head tracking: the flat desktop stays put in the room and the head looks round it
     /// (Mike, 18 Dec 2026: held to the head, Desktop mode felt stuck to it). On a monitor, a TV or glasses with no
     /// head tracking it is held still in the view as before.
@@ -211,8 +240,9 @@ final class SpaceController: ObservableObject {
 
     func tick(now: Double, period: Double, view: SpaceView) {
         view.pinned = desktopPinned
-        // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D.
-        let stereo = !desktop && !steady
+        // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D, and so is host render
+        // (its record is proven for one picture for both eyes).
+        let stereo = !desktop && !steady && !hostRenderWanted
         if stereo != SpaceStereo.wanted {
             SpaceStereo.wanted = stereo
             AppLog.line("space: asking the glasses for \(stereo ? "3D side by side (per-window depth)" : "2D")")
@@ -228,6 +258,7 @@ final class SpaceController: ObservableObject {
         } else {
             head = Quat.aboutY(lookYawDeg * .pi / 180) * Quat.aboutX(lookPitchDeg * .pi / 180)
         }
+        keepHostRender(now: now)
         followDesktopSize()
         view.desktopHalfXDeg = desktop ? desktopHalfDeg.0 : nil
         view.desktopHalfYDeg = desktopPinned ? desktopHalfDeg.1 : nil
@@ -557,6 +588,13 @@ final class SpaceController: ObservableObject {
     func setHeadTracking(_ on: Bool) {
         tracking.headTracking = on
         recentre()
+        changed()
+    }
+
+    /// Host render on or off (experimental, the One family).
+    func setHostRender(_ on: Bool) {
+        tracking.hostRender = on
+        AppLog.line("space: host render \(on ? "on" : "off") in Settings")
         changed()
     }
 
