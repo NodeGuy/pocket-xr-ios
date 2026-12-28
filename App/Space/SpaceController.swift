@@ -201,7 +201,7 @@ final class SpaceController: ObservableObject {
 
     /// Host render runs now: asked for, and the Space head tracked in the room (not Smooth Follow, whose windows follow
     /// the head, which the glasses would undo). Each frame then carries its record and the head's poses stream.
-    var hostRenderActive: Bool { hostRenderUsed && tracked && !PcVrSession.shared.active }
+    var hostRenderActive: Bool { hostRenderUsed && tracked && !PcVrSession.shared.active && GlassesSceneDelegate.screen != nil }
 
     /// Host render would run in this mode: asked for, and not Smooth Follow. The Space is then drawn in 2D.
     private var hostRenderUsed: Bool { hostRenderWanted && tracking.trackingMode != .smoothFollow }

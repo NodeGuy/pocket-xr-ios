@@ -15,9 +15,16 @@ final class SpaceView: UIView {
     var fovYDeg = GlassesOptics.auraFovYDeg
 
     /// Host render's record goes on this frame: it runs, the picture is one (2D), and this is the glasses' own screen.
-    private var hostRenderDrawn: Bool {
-        guard SpaceController.shared.hostRenderActive, !sideBySide, let w = window else { return false }
-        return w.screen != UIScreen.main
+    /// Decided once at the start of each frame (step), so the projection, the controller's tick and the record all see
+    /// the same answer.
+    private var hostRenderDrawn = false
+
+    private func decideHostRender() {
+        guard SpaceController.shared.hostRenderActive, !sideBySide, let w = window else {
+            hostRenderDrawn = false
+            return
+        }
+        hostRenderDrawn = w.screen != UIScreen.main
     }
 
     /// The vertical field the Space is drawn with: in host render the One's real one (the record must say what was
@@ -309,6 +316,7 @@ final class SpaceView: UIView {
 
     @objc private func step(_ l: CADisplayLink) {
         let c = SpaceController.shared
+        decideHostRender()
         c.tick(now: l.timestamp, period: max(l.targetTimestamp - l.timestamp, 1.0 / 240), view: self)
         draw(head: c.head, windows: c.space.windows, focused: c.space.focused, pointer: c.pointer.aim,
              pointerDistance: c.pointerDistance, hovering: c.hover != nil)

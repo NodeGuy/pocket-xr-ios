@@ -180,26 +180,49 @@ public final class SettingsControl: @unchecked Sendable {
     private var sceneWanted = false
     private var sceneSent = false
 
-    /// Scene mode 1 was sent and not yet 0, kept across launches: a quit, a crash or a link lost while host render ran
-    /// leaves the glasses in it (their menu stopped), so the next link puts it back.
+    /// Scene mode 1 may have been taken and no 0 answered since, kept across launches: a quit, a crash or a link lost
+    /// while host render ran leaves the glasses in it (their menu stopped), so the next One link turns it off. Set
+    /// before 1 is sent (an answer may never come back); cleared by any answer to 0, refused or not, or after
+    /// [sceneOffTries] links with no answer, so a pair that won't answer isn't asked on every link forever.
     static let sceneLeftOnKey = "PXRSceneModeLeftOn"
+    static let sceneOffTries = 3
     private static var sceneLeftOn: Bool {
         get { UserDefaults.standard.bool(forKey: sceneLeftOnKey) }
         set { UserDefaults.standard.set(newValue, forKey: sceneLeftOnKey) }
     }
+    private var sceneOffUnanswered = 0
 
-    private func sendSceneMode(_ on: Bool) {
-        guard let l = link, !l.closed else { return }
-        if !on && !sceneSent && !Self.sceneLeftOn { return }
+    /// One scene mode request; its answer, or nil.
+    private func sceneRequest(_ l: ControlLink, _ on: Bool) -> ControlWire.Answer? {
         let what = "scene mode \(on ? 1 : 0), host render \(on ? "on" : "off")"
         let a: ControlWire.Answer? = (try? l.request(what) { try ControlWire.sceneModeFrame($0, on: on) }) ?? nil
-        guard let a, a.result == 0 else {
-            plog("settings: \(what): \(a.map { "refused, result \($0.result)" } ?? "no answer")")
-            if !on { sceneSent = false }
+        if let a, a.result != 0 { plog("settings: \(what): refused, result \(a.result)") }
+        return a
+    }
+
+    private func sendSceneMode(_ on: Bool) {
+        // Host render is for the One family only: an Aura is never sent scene mode, on or off.
+        guard glasses.family == .one, let l = link, !l.closed else { return }
+        if on {
+            // xreal-spatial-desk's notes: after a drop, sending 1 again is a silent no-op; 0 then 1 brings it back.
+            if sceneSent || Self.sceneLeftOn { _ = sceneRequest(l, false) }
+            Self.sceneLeftOn = true
+            let a = sceneRequest(l, true)
+            sceneSent = a?.result == 0
             return
         }
-        sceneSent = on
-        Self.sceneLeftOn = on
+        guard sceneSent || Self.sceneLeftOn else { return }
+        if sceneRequest(l, false) != nil {
+            sceneOffUnanswered = 0
+            Self.sceneLeftOn = false
+        } else {
+            sceneOffUnanswered += 1
+            if sceneOffUnanswered >= Self.sceneOffTries {
+                plog("settings: scene mode 0 got no answer on \(sceneOffUnanswered) links; no longer asked")
+                Self.sceneLeftOn = false
+            }
+        }
+        sceneSent = false
     }
 
     public func stop() {
@@ -283,15 +306,20 @@ public final class SettingsControl: @unchecked Sendable {
             let mode: ControlWire.Answer? = l.get(ControlWire.spaceModeGet)
             plog("settings: the One's space mode (10421, read only): \(mode.map { "result \($0.result), value \($0.flag)" } ?? "no answer")")
         }
-        jobsLock.lock(); let quitting = leaving; let scene = sceneWanted; jobsLock.unlock()
         sceneSent = false
-        if queueApply && !quitting { enqueue(.apply) }
-        if scene && !quitting {
-            enqueue(.sceneMode(true))
-        } else if Self.sceneLeftOn {
-            plog("settings: host render's scene mode was left on (a quit or a lost link); turning it off")
-            enqueue(.sceneMode(false))
+        // Decided and queued under one lock, so a setSceneMode landing between can't be overtaken.
+        jobsLock.lock()
+        let quitting = leaving
+        if queueApply && !quitting { jobs.append(.apply) }
+        if !quitting && glasses.family == .one && (sceneWanted || Self.sceneLeftOn) {
+            jobs.removeAll(where: { (j: Job) -> Bool in
+                if case .sceneMode = j { return true }
+                return false
+            })
+            if !sceneWanted { plog("settings: host render's scene mode may have been left on (a quit or a lost link); turning it off") }
+            jobs.append(.sceneMode(sceneWanted))
         }
+        jobsLock.unlock()
         return true
     }
 
