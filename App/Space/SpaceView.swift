@@ -17,7 +17,7 @@ final class SpaceView: UIView {
     /// Host render's record goes on this frame: it runs, the picture is one (2D), and this is the glasses' own screen.
     /// Decided once at the start of each frame (step), so the projection, the controller's tick and the record all see
     /// the same answer.
-    private var hostRenderDrawn = false
+    private(set) var hostRenderDrawn = false
 
     private func decideHostRender() {
         guard SpaceController.shared.hostRenderActive, !sideBySide, let w = window else {

@@ -219,8 +219,10 @@ final class SpaceController: ObservableObject {
     private var hostRenderStatsAt = 0.0
 
     /// Starts or stops host render's pose stream and scene mode as it comes and goes; every 10 s a line of its poses.
-    private func keepHostRender(now: Double) {
-        let on = hostRenderActive
+    private func keepHostRender(now: Double, view: SpaceView) {
+        // The frames that carry the record (2D, on the glasses' screen, decided for this frame before the tick) are the
+        // ones the poses and scene mode go with: none while the glasses are still switching out of 3D.
+        let on = view.hostRenderDrawn
         if on != hostRenderWasActive {
             hostRenderWasActive = on
             if on { HostRenderLink.shared.start() } else { HostRenderLink.shared.stop() }
@@ -278,7 +280,7 @@ final class SpaceController: ObservableObject {
         } else {
             head = Quat.aboutY(lookYawDeg * .pi / 180) * Quat.aboutX(lookPitchDeg * .pi / 180)
         }
-        keepHostRender(now: now)
+        keepHostRender(now: now, view: view)
         followDesktopSize()
         view.desktopHalfXDeg = desktop ? desktopHalfDeg.0 : nil
         view.desktopHalfYDeg = desktopPinned ? desktopHalfDeg.1 : nil

@@ -191,6 +191,8 @@ public final class SettingsControl: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: sceneLeftOnKey) }
     }
     private var sceneOffUnanswered = 0
+    /// A 0 with no answer was already counted on this link.
+    private var sceneOffCountedOnLink = false
 
     /// One scene mode request; its answer, or nil.
     private func sceneRequest(_ l: ControlLink, _ on: Bool) -> ControlWire.Answer? {
@@ -209,13 +211,16 @@ public final class SettingsControl: @unchecked Sendable {
             Self.sceneLeftOn = true
             let a = sceneRequest(l, true)
             sceneSent = a?.result == 0
+            if a != nil { sceneOffUnanswered = 0 }
             return
         }
         guard sceneSent || Self.sceneLeftOn else { return }
         if sceneRequest(l, false) != nil {
             sceneOffUnanswered = 0
             Self.sceneLeftOn = false
-        } else {
+        } else if !sceneOffCountedOnLink {
+            // Counted once a link, so a link that is closing (an unplug) doesn't use up the tries.
+            sceneOffCountedOnLink = true
             sceneOffUnanswered += 1
             if sceneOffUnanswered >= Self.sceneOffTries {
                 plog("settings: scene mode 0 got no answer on \(sceneOffUnanswered) links; no longer asked")
@@ -307,6 +312,7 @@ public final class SettingsControl: @unchecked Sendable {
             plog("settings: the One's space mode (10421, read only): \(mode.map { "result \($0.result), value \($0.flag)" } ?? "no answer")")
         }
         sceneSent = false
+        sceneOffCountedOnLink = false
         // Decided and queued under one lock, so a setSceneMode landing between can't be overtaken.
         jobsLock.lock()
         let quitting = leaving
