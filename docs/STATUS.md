@@ -257,7 +257,12 @@ up is not yet known.
   (developer.apple.com/forums/thread/756692). VITURE's SpaceWalker page says head tracking is off when
   the glasses are plugged straight into an iPhone too. On an iPad, Apple's engineers say a USB driver (DriverKit) can
   reach such a device (developer.apple.com/forums/thread/789712). That is a driver of its own and is not started.
-- Not tried on a Beast. Not known: whether an iPhone gets 3840x1080 from it in UltraWide, and whether Anchor holds then.
+- Tried by a tester with a Phantom Beast (iPhone 15 Pro, iOS 27.3, Pocket XR 0.2.5, 27 and 28 Dec 2026). In Anchor with
+  Steady mode the screen stays put. In UltraWide the glasses give the iPhone 3840x1080 at 60 Hz, and Steady mode draws it
+  as one picture. The switch takes the screen away for about a quarter of a second and the Space comes back by itself,
+  both ways. The tester says UltraWide and Side mode work as intended. Whether Anchor was on in UltraWide is not known,
+  nor is UltraWide in Desktop mode.
+- The Phantom Beast has no cameras, the tester says. Nothing on iPhone uses the glasses' cameras.
 
 ## Web windows stay in the Space (0.2.6, 26 Dec 2026)
 
@@ -276,6 +281,18 @@ up is not yet known.
 - Now, when the link is up and five tries in a row are turned away, the phone shows a card with a button to Settings, and
   so does the Glasses setup check. The app also asks iOS for its reason, Apple's TN3179 way, and logs the answer.
 - Not tried on a device: the Simulator has no Local Network setting.
+
+## Frames inside web pages (for 0.2.8, 28 Dec 2026)
+
+- A tester (iPhone 15 Pro, 0.2.6) opened Google's account panel from the profile picture, and none of its buttons did
+  anything, Close included. The pointer's script ran in the page only, and an event sent to an <iframe> element never
+  gets into the frame. Every version up to 0.2.7 has this, for any frame: sign-in boxes, embedded videos, some cookie
+  notices. The link change in 0.2.6 did not touch it. That Google's panel is a frame is known from Google's pages, not
+  seen in the tester's log.
+- The script now runs in every frame, in a world of its own that pages can't reach. Over a frame it passes the point down
+  with a one-time ticket, and the app runs the click, hover or scroll in the frame that hands the ticket back
+  (WebContent.tickets). Typing goes to the frame clicked last. A frame that can't scroll further scrolls the page.
+- The self-test clicks a button and types in a frame of another origin. Not tried on a phone or with Google's own panel.
 
 ## Only a real device can prove
 
