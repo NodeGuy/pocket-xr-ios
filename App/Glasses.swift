@@ -101,6 +101,7 @@ final class GlassesSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func sceneDidDisconnect(_ scene: UIScene) {
         AppLog.line("glasses: external display gone")
+        SpaceController.shared.hostRenderGone()
         AppModel.shared.display = DisplayInfo()
         Self.screen = nil
         UIApplication.shared.isIdleTimerDisabled = false

@@ -201,7 +201,20 @@ final class SpaceController: ObservableObject {
 
     /// Host render runs now: asked for, and the Space head tracked in the room (not Smooth Follow, whose windows follow
     /// the head, which the glasses would undo). Each frame then carries its record and the head's poses stream.
-    var hostRenderActive: Bool { hostRenderWanted && tracked && tracking.trackingMode != .smoothFollow }
+    var hostRenderActive: Bool { hostRenderUsed && tracked && !PcVrSession.shared.active }
+
+    /// Host render would run in this mode: asked for, and not Smooth Follow. The Space is then drawn in 2D.
+    private var hostRenderUsed: Bool { hostRenderWanted && tracking.trackingMode != .smoothFollow }
+
+    /// The glasses' display went away: the pose stream stops at once. Scene mode can't reach them now; the next link
+    /// turns it off if it is no longer wanted (SettingsControl).
+    func hostRenderGone() {
+        guard hostRenderWasActive else { return }
+        hostRenderWasActive = false
+        HostRenderLink.shared.stop()
+        GlassesControl.shared.setSceneMode(false)
+        AppLog.line("host render: off, the glasses' display is gone")
+    }
     private var hostRenderWasActive = false
     private var hostRenderStatsAt = 0.0
 
@@ -215,6 +228,13 @@ final class SpaceController: ObservableObject {
             hostRenderStatsAt = now
             _ = HostRenderLink.shared.takeStats()
             AppLog.line(on ? "host render: on, the glasses hold the Space (2D, their late warp with the app's poses)" : "host render: off")
+            if on, let screen = GlassesSceneDelegate.screen {
+                // The glasses read records only at 60 or 72 Hz (xreal-spatial-desk's notes), one screen pixel per point.
+                let size = screen.currentMode?.size ?? .zero
+                let fps = screen.maximumFramesPerSecond
+                AppLog.line("host render: the glasses' screen \(Int(size.width))x\(Int(size.height)) at \(fps) Hz, scale \(screen.scale)"
+                            + (fps == 60 || fps == 72 ? "" : "; the glasses may not read records at this rate"))
+            }
         }
         if on, now - hostRenderStatsAt >= 10 {
             let st = HostRenderLink.shared.takeStats()
@@ -242,7 +262,7 @@ final class SpaceController: ObservableObject {
         view.pinned = desktopPinned
         // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D, and so is host render
         // (its record is proven for one picture for both eyes).
-        let stereo = !desktop && !steady && !hostRenderWanted
+        let stereo = !desktop && !steady && !hostRenderUsed
         if stereo != SpaceStereo.wanted {
             SpaceStereo.wanted = stereo
             AppLog.line("space: asking the glasses for \(stereo ? "3D side by side (per-window depth)" : "2D")")

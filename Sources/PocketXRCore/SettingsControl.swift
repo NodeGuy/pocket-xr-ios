@@ -127,7 +127,7 @@ public final class SettingsControl: @unchecked Sendable {
         leaving = true
         jobs.removeAll(where: { (j: Job) -> Bool in
             switch j {
-            case .apply, .steady: return true
+            case .apply, .steady, .sceneMode: return true
             default: return false
             }
         })
@@ -180,11 +180,26 @@ public final class SettingsControl: @unchecked Sendable {
     private var sceneWanted = false
     private var sceneSent = false
 
+    /// Scene mode 1 was sent and not yet 0, kept across launches: a quit, a crash or a link lost while host render ran
+    /// leaves the glasses in it (their menu stopped), so the next link puts it back.
+    static let sceneLeftOnKey = "PXRSceneModeLeftOn"
+    private static var sceneLeftOn: Bool {
+        get { UserDefaults.standard.bool(forKey: sceneLeftOnKey) }
+        set { UserDefaults.standard.set(newValue, forKey: sceneLeftOnKey) }
+    }
+
     private func sendSceneMode(_ on: Bool) {
         guard let l = link, !l.closed else { return }
-        if !on && !sceneSent { return }
-        _ = try? l.request("scene mode \(on ? 1 : 0), host render \(on ? "on" : "off")") { try ControlWire.sceneModeFrame($0, on: on) }
+        if !on && !sceneSent && !Self.sceneLeftOn { return }
+        let what = "scene mode \(on ? 1 : 0), host render \(on ? "on" : "off")"
+        let a: ControlWire.Answer? = (try? l.request(what) { try ControlWire.sceneModeFrame($0, on: on) }) ?? nil
+        guard let a, a.result == 0 else {
+            plog("settings: \(what): \(a.map { "refused, result \($0.result)" } ?? "no answer")")
+            if !on { sceneSent = false }
+            return
+        }
         sceneSent = on
+        Self.sceneLeftOn = on
     }
 
     public func stop() {
@@ -271,7 +286,12 @@ public final class SettingsControl: @unchecked Sendable {
         jobsLock.lock(); let quitting = leaving; let scene = sceneWanted; jobsLock.unlock()
         sceneSent = false
         if queueApply && !quitting { enqueue(.apply) }
-        if scene && !quitting { enqueue(.sceneMode(true)) }
+        if scene && !quitting {
+            enqueue(.sceneMode(true))
+        } else if Self.sceneLeftOn {
+            plog("settings: host render's scene mode was left on (a quit or a lost link); turning it off")
+            enqueue(.sceneMode(false))
+        }
         return true
     }
 

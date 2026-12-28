@@ -21,6 +21,17 @@ public enum GlassesOptics {
     /// the project has run on.
     public static let unknownDiagonalDeg = 50.0
 
+    /// Host render on the One family: the half angle tangent across the picture's width, from a 1S's factory
+    /// calibration (960 / fx = 0.3855, 42.2 degrees wide, xreal-spatial-desk's notes). In host render the glasses place
+    /// each pixel where the frame's record says, so the record and the drawing must both use the real field of view.
+    public static let oneHostRenderTanX = 0.3855
+
+    /// The vertical field of view for host render on a picture [width] by [height], degrees.
+    public static func hostRenderFovYDeg(width: Double, height: Double) -> Double {
+        let tanY = oneHostRenderTanX * max(height, 1) / max(width, 1)
+        return 2 * atan(tanY) * 180 / Double.pi
+    }
+
     /// Wider than this (width over height) is two pictures side by side: 32:9 is 3.56, 21:9 ultrawide is 2.37.
     public static let sbsMinAspect = 3.2
 

@@ -49,7 +49,8 @@ final class GlassesControl {
             AppLog.line("glasses: Steady mode was on before the link: asking the glasses for it now")
             c.setSteady(true)
         }
-        if sceneMode { c.setSceneMode(true) }
+        // Host render is for the One family only: an Aura link never gets scene mode 1.
+        if sceneMode && one { c.setSceneMode(true) }
         // 0.2.1 (Android 1.1.9, issue 31; the first iPhone report): the One's own Anchor mode turns the picture back a
         // second time, so its setup steps show by themselves the first time a One family pair is found.
         if GlassesSetup.showOnPlug(family: glasses.family, seen: UserDefaults.standard.bool(forKey: GlassesSetup.seenKey)),

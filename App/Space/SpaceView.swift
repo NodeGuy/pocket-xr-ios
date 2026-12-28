@@ -13,6 +13,19 @@ import UIKit
 final class SpaceView: UIView {
     /// The glasses' vertical field of view; the phone's preview uses the same so it shows what the glasses would.
     var fovYDeg = GlassesOptics.auraFovYDeg
+
+    /// Host render's record goes on this frame: it runs, the picture is one (2D), and this is the glasses' own screen.
+    private var hostRenderDrawn: Bool {
+        guard SpaceController.shared.hostRenderActive, !sideBySide, let w = window else { return false }
+        return w.screen != UIScreen.main
+    }
+
+    /// The vertical field the Space is drawn with: in host render the One's real one (the record must say what was
+    /// drawn, and the glasses place the picture by it), else fovYDeg.
+    private var drawFovYDeg: Double {
+        guard hostRenderDrawn else { return fovYDeg }
+        return GlassesOptics.hostRenderFovYDeg(width: Double(eye.bounds.width), height: Double(eye.bounds.height))
+    }
     /// Steady mode: one wide picture across the whole display (Ultrawide's 3840 x 1080 is one canvas, not two eyes;
     /// learnt on the Mac, 16 Nov 2026).
     var steady = false {
@@ -374,7 +387,7 @@ final class SpaceView: UIView {
             return (Double(b.width) / 2 / k, Double(b.height) / 2 / k)
         }
         let aspect = Double(max(b.width, 1) / max(b.height, 1))
-        let halfY = fovYDeg / 2
+        let halfY = drawFovYDeg / 2
         let halfX = atan(tan(halfY * .pi / 180) * aspect) * 180 / .pi
         return (halfX, halfY)
     }
@@ -382,7 +395,7 @@ final class SpaceView: UIView {
     private func projection() -> simd_float4x4 {
         let bounds = eye.bounds
         let aspect = Double(max(bounds.width, 1) / max(bounds.height, 1))
-        let p = SpaceMath.perspective(fovYDeg: fovYDeg, aspect: aspect)
+        let p = SpaceMath.perspective(fovYDeg: drawFovYDeg, aspect: aspect)
         // Clip space to this view's points, measured from its middle, y down. Depth is kept but shrunk (painter's
         // order does the layering): a zero would make the matrix singular, and WebKit inverts its view's transform
         // (a NaN scroll offset and a crash, seen in the Simulator on 22 Nov 2026).
@@ -456,7 +469,7 @@ final class SpaceView: UIView {
                 m41: CGFloat(m.columns.3.x), m42: CGFloat(m.columns.3.y), m43: CGFloat(m.columns.3.z), m44: CGFloat(m.columns.3.w))
         }
         // The wallpaper: only the head's turn against the level room moves it (Android 1.6.41).
-        wallpaper.render(fovYDeg: fovYDeg, turn: SpaceController.shared.wallpaperHead)
+        wallpaper.render(fovYDeg: drawFovYDeg, turn: SpaceController.shared.wallpaperHead)
         // The pointer, on the window it is over or at the default distance.
         let dir = pointer.direction * pointerDistance
         let q = pv * SIMD4<Float>(Float(dir.x), Float(dir.y), Float(dir.z), 1)
@@ -478,14 +491,14 @@ final class SpaceView: UIView {
     /// Only on the glasses' own screen, in one picture (2D), while host render runs; else none, and the glasses show the
     /// frame as an ordinary picture.
     private func placeRecord(head: Quat) {
-        guard SpaceController.shared.hostRenderActive, !sideBySide, let w = window, w.screen != UIScreen.main else {
+        guard hostRenderDrawn, let w = window else {
             record.hide()
             return
         }
         // The projection's own half angle tangents (projection()), for the whole picture: the glasses skip the record's
         // rows themselves.
         let b = eye.bounds
-        let tanY = tan(fovYDeg / 2 * .pi / 180)
+        let tanY = tan(drawFovYDeg / 2 * .pi / 180)
         let tanX = tanY * Double(max(b.width, 1) / max(b.height, 1))
         record.show(head: head, tanX: tanX, tanY: tanY, named: HostRenderLink.shared.fed,
                     origin: convert(CGPoint.zero, from: nil), widthPt: w.bounds.width, scale: w.screen.scale)
