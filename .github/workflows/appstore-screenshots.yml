@@ -3,9 +3,6 @@ name: App Store screenshots
 # Replaces the screenshots of the App Store version being prepared with store/appstore/screenshots/*.png.
 on:
   workflow_dispatch:
-  push:
-    branches: [claude/project-thread-wa7z97]
-    paths: [store/appstore/screenshots/**, store/appstore/upload_screenshots.py, .github/workflows/appstore-screenshots.yml]
 
 # The job token can only read the repository: no workflow here writes to it.
 permissions:
