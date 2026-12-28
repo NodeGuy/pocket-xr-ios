@@ -317,7 +317,8 @@ private func controlWireChecks() {
     check(rangeRead == hexBytes("28 9c 00 00 00 06 80 00 00 01 1a 00"), "the size range read (10396)")
 
     // What must never be sent is refused: EDID (10078 read, 10079 set), firmware (10325 to 10328), duty (10065, 10066).
-    for forbidden in [10078, 10079, 10325, 10326, 10327, 10328, 10065, 10066, 10281, 12345] {
+    // (10281 was here as an unknown id until it became host render's scene mode, proven by xreal-spatial-desk on a 1S.)
+    for forbidden in [10078, 10079, 10325, 10326, 10327, 10328, 10065, 10066, 12345] {
         let frame: [UInt8]? = try? ControlWire.rpc(forbidden, id)
         check(frame == nil, "message \(forbidden) is refused")
     }
@@ -325,6 +326,10 @@ private func controlWireChecks() {
     for wanted in [10273, 10274, 10277, 10278, 10279, 10284, 10396, 10397, 10398, 10404, 10405, 10421] {
         check(ControlWire.sendable.contains(wanted), "message \(wanted) may be sent")
     }
+    // So may host render's scene mode: { 1: 1 } on, an empty request off (xreal-spatial-desk's hostrender.py).
+    check(ControlWire.sendable.contains(10281), "message 10281 (host render's scene mode) may be sent")
+    let sceneOn: [UInt8]? = try? ControlWire.sceneModeFrame(id, on: true)
+    check(sceneOn == hexBytes("28 29 00 00 00 08 80 00 00 01 1a 02 08 01"), "scene mode on (10281 = 1)")
 
     // The size answers: 10397's value in field 2, 10396's range in fields 2 and 3 of the answer (field 4).
     func answer(_ type: Int, _ body: [UInt8]) -> ControlWire.Answer? {
