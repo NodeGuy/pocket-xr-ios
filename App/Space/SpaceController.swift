@@ -566,7 +566,6 @@ final class SpaceController: ObservableObject {
         guard view.fovYDeg != fov else { return }
         view.fovYDeg = fov
         AppLog.line(String(format: "space: field of view %.1f deg tall, for the %@", fov, GlassesChoice.model))
-        view.setNeedsLayout()
     }
 
     func setFollow(_ on: Bool) {

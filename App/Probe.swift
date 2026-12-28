@@ -44,15 +44,17 @@ enum GlassesChoice {
     static var axes: HeadFusion.Axes { oneFamily.contains(model) ? .one : .aura }
     static var picked: Bool { UserDefaults.standard.bool(forKey: pickedKey) }
 
-    /// The glasses' vertical field of view for the Space, degrees, by the pick: the One family's from their published
-    /// diagonal (GlassesOptics: One and 1S 50, One Pro and Pro+ 57), else the Aura's measured 38. iOS can't read the
-    /// glasses' model, so until this the Space was drawn at the Aura's 38 on every pair: on a One or 1S (about 26
-    /// degrees tall) a head-tracked window then turned less than the head and slid with it.
+    /// The glasses' vertical field of view for the Space, degrees, by the pick: the Aura's measured 38, else the
+    /// published diagonal the core uses for the model (GlassesOptics: One Pro and Pro+ 57, Air 46, the One, 1S and
+    /// anything else 50). iOS can't read the glasses' model, so until this the Space was drawn at the Aura's 38 on every
+    /// pair: on a One or 1S (about 26 degrees tall) a head-tracked window then turned less than the head and slid with it.
     static var fovYDeg: Double {
         switch model {
+        case "aura": return GlassesOptics.auraFovYDeg
         case "onepro", "oneproplus": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.oneProDiagonalDeg)
         case "one": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.oneDiagonalDeg)
-        default: return GlassesOptics.auraFovYDeg
+        case "air": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.airDiagonalDeg)
+        default: return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.unknownDiagonalDeg)
         }
     }
 
