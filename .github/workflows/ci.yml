@@ -16,18 +16,15 @@ concurrency:
 
 jobs:
   ios:
-    runs-on: macos-26
+    # GitHub's Macs, or the self-hosted Mac named by the repository variable MAC_RUNNER (its label). Pull requests
+    # always stay on GitHub's: a stranger's pull request must never run on a home machine.
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
 
       - name: Use Xcode 26
-        run: |
-          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          echo "Using $XC"
-          sudo xcode-select -s "$XC/Contents/Developer"
-          xcodebuild -version
-          sw_vers
+        run: bash scripts/use-xcode-26.sh
 
       - name: Make Moonlight's three copies (PC screens)
         run: bash scripts/gen-moonlight.sh
@@ -47,10 +44,11 @@ jobs:
           path: Native/alvr/AlvrClientCore.xcframework
           key: alvr-ios-e8ca92b-${{ hashFiles('scripts/build-alvr.sh', 'Native/alvr/alvr-pocketxr.patch', 'Native/alvr/alvr_client_core.h') }}
 
+      - name: Get XcodeGen (its release, no Homebrew)
+        run: bash scripts/get-xcodegen.sh
+
       - name: Make the Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
+        run: xcodegen generate
 
       - name: Build for iPhone and iPad (device, unsigned)
         run: |
@@ -103,12 +101,15 @@ jobs:
           xcrun simctl list runtimes
           echo "$(date +%T) Simulator $UDID"
           echo "UDID=$UDID" >> "$GITHUB_ENV"
-          open -a Simulator --args -CurrentDeviceUDID "$UDID" || true
+          # On a self-hosted Mac the Simulator boots without its window, so nothing appears on the owner's desktop.
+          if [ "${RUNNER_ENVIRONMENT:-}" = "github-hosted" ]; then open -a Simulator --args -CurrentDeviceUDID "$UDID" || true; fi
           # -b can race a boot already under way ("Unable to boot device in current state: Booted", 4 Dec 2026): boot
           # once, ignoring that, then wait for it.
           xcrun simctl boot "$UDID" 2>/dev/null || true
           xcrun simctl bootstatus "$UDID"
           echo "$(date +%T) booted"
+          # A Simulator kept from an earlier run (a self-hosted Mac) still holds the last results: start from a clean app.
+          xcrun simctl uninstall "$UDID" com.nodeguy.pocketxr.ios 2>/dev/null || true
           xcrun simctl install "$UDID" build/Build/Products/Debug-iphonesimulator/PocketXR.app
           xcrun simctl launch --stdout="$PWD/app.log" --stderr="$PWD/app.log" "$UDID" com.nodeguy.pocketxr.ios \
             -PXRProbeHost 127.0.0.1 -PXRSelfTest 20 -PXRDemo YES -PXRFreshSpace YES ${PC_ARGS[@]+"${PC_ARGS[@]}"}
@@ -216,3 +217,7 @@ jobs:
             host.log
             build-*.log
           retention-days: 14
+
+      - name: Shut the Simulator down
+        if: always()
+        run: if [ -n "${UDID:-}" ]; then xcrun simctl shutdown "$UDID" 2>/dev/null || true; fi

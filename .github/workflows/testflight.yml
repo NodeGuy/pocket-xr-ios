@@ -12,7 +12,9 @@ concurrency:
 
 jobs:
   upload:
-    runs-on: macos-26
+    # GitHub's Macs, or the self-hosted Mac named by the repository variable MAC_RUNNER (its label). Pull requests
+    # always stay on GitHub's: a stranger's pull request must never run on a home machine.
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
@@ -28,10 +30,7 @@ jobs:
           done
 
       - name: Use Xcode 26
-        run: |
-          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          sudo xcode-select -s "$XC/Contents/Developer"
-          xcodebuild -version
+        run: bash scripts/use-xcode-26.sh
 
       - name: Make Moonlight's three copies (PC screens)
         run: bash scripts/gen-moonlight.sh
@@ -42,10 +41,11 @@ jobs:
           path: Native/alvr/AlvrClientCore.xcframework
           key: alvr-ios-e8ca92b-${{ hashFiles('scripts/build-alvr.sh', 'Native/alvr/alvr-pocketxr.patch', 'Native/alvr/alvr_client_core.h') }}
 
+      - name: Get XcodeGen (its release, no Homebrew)
+        run: bash scripts/get-xcodegen.sh
+
       - name: Make the Xcode project
-        run: |
-          brew install xcodegen
-          xcodegen generate
+        run: xcodegen generate
 
       - name: Archive and upload
         env:
@@ -55,7 +55,9 @@ jobs:
         run: |
           set -euo pipefail
           KEY="$RUNNER_TEMP/AuthKey_$ASC_KEY_ID.p8"
-          printf '%s\n' "$ASC_KEY_P8" > "$KEY"
+          # Removed however the step ends: on a self-hosted Mac the folder outlives a failed step until the job ends.
+          trap 'rm -f "$KEY"' EXIT
+          (umask 077; printf '%s\n' "$ASC_KEY_P8" > "$KEY")
           AUTH=(-allowProvisioningUpdates -authenticationKeyPath "$KEY" -authenticationKeyID "$ASC_KEY_ID" -authenticationKeyIssuerID "$ASC_ISSUER_ID")
           # Archived unsigned (17 Dec 2026), and signed only by the export with Apple's cloud-managed distribution
           # certificate: archiving signed for development made Xcode create a new Apple Development certificate on every

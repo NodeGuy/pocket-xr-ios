@@ -11,15 +11,15 @@ on:
 
 jobs:
   build:
-    runs-on: macos-26
+    # GitHub's Macs, or the self-hosted Mac named by the repository variable MAC_RUNNER (its label). Pull requests
+    # always stay on GitHub's: a stranger's pull request must never run on a home machine.
+    runs-on: ${{ github.event_name != 'pull_request' && vars.MAC_RUNNER || 'macos-26' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
       - name: Use Xcode 26
-        run: |
-          XC=$(ls -d /Applications/Xcode_26*.app | sort -V | tail -1)
-          sudo xcode-select -s "$XC/Contents/Developer"
+        run: bash scripts/use-xcode-26.sh
 
       - uses: actions/cache@v4
         id: cache
