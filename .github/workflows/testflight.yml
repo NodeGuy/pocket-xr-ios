@@ -44,6 +44,9 @@ jobs:
         with:
           path: Native/alvr/AlvrClientCore.xcframework
           key: alvr-ios-e8ca92b-${{ hashFiles('scripts/build-alvr.sh', 'Native/alvr/alvr-pocketxr.patch', 'Native/alvr/alvr_client_core.h') }}
+          # A build without ALVR's core has no PC VR: never upload one. Run "ALVR for iOS" on the same kind of
+          # machine first (GitHub's Macs and a self-hosted Mac without zstd keep separate caches).
+          fail-on-cache-miss: true
 
       - name: Get XcodeGen (its release, no Homebrew)
         run: bash scripts/get-xcodegen.sh

@@ -31,10 +31,12 @@ jobs:
           path: Native/alvr/AlvrClientCore.xcframework
           key: alvr-ios-e8ca92b-${{ hashFiles('scripts/build-alvr.sh', 'Native/alvr/alvr-pocketxr.patch', 'Native/alvr/alvr_client_core.h') }}
 
+      # Rust goes into the runner user's home folder only (~/.rustup, ~/.cargo), no shell profile changed.
       - name: Build ALVR's client core
         if: steps.cache.outputs.cache-hit != 'true'
         run: |
-          if ! command -v rustup >/dev/null; then curl -sSf https://sh.rustup.rs | sh -s -- -y; fi
+          if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
+          if ! command -v rustup >/dev/null; then curl --proto =https --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal; fi
           if [ -f "$HOME/.cargo/env" ]; then . "$HOME/.cargo/env"; fi
           rustc --version
           rustup --version
