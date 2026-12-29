@@ -43,10 +43,15 @@ jobs:
           .build/checks/core-checks
 
       - name: ALVR's client core for PC VR (made by the ALVR workflow)
+        id: alvr
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
         with:
           path: Native/alvr/AlvrClientCore.xcframework
           key: alvr-ios-e8ca92b-${{ hashFiles('scripts/build-alvr.sh', 'Native/alvr/alvr-pocketxr.patch', 'Native/alvr/alvr_client_core.h') }}
+
+      - name: Say when PC VR's core is missing
+        if: steps.alvr.outputs.cache-hit != 'true'
+        run: echo "::warning::ALVR's client core was not found on this kind of machine, so PC VR is built out and not checked. Run \"ALVR for iOS\" here first."
 
       - name: Get XcodeGen (its release, no Homebrew)
         run: bash scripts/get-xcodegen.sh
