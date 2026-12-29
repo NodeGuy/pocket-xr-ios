@@ -14,12 +14,13 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
 - **What is left is jitter proportional to head speed** (measured). The glasses' compositor applies each streamed
   pose as it is, with no extrapolation (read), so the phone must predict its poses to the moment of display.
   Build 11's pose lead tests that.
-- **XREAL's SDK does not predict its streamed poses** (measured, Mac, SDK 3.1.2): it sends them raw at only 50 Hz.
-  It draws each frame for a pose 75 ms ahead and sends a frame info message naming that pose.
+- **XREAL's SDK on a Mac: test failed.** HelloMR (SDK 3.1.2) never got the 1S into 3D or host render, so the
+  recordings show a session that did not work. In it the SDK streamed raw poses at 50 Hz and sent frame info for
+  frames drawn 75 ms ahead (measured), but that may not be what a working session sends. Not evidence either way.
 - **The glasses' true field of view comes from their factory calibration** (measured, SDK log): 24.7 deg tall in 3D
   side by side, 27.4 deg for the full 1200-row picture. Pocket XR's fixed 25.8 deg is 4-6% off.
-- **Open:** whether the glasses fill the gaps between poses themselves (which 50 Hz would suggest, and which our
-  reading of the compositor says they don't). A 50 Hz option in Pocket XR's test would settle it.
+- **Still reliable from those recordings:** the field of view (from the glasses' own calibration, logged by the
+  SDK), the pose message's field numbers (field 7 = angular velocity), and frame info's layout.
 
 ## What host render is
 
@@ -317,10 +318,15 @@ not have warped these frames. What the SDK sent:
   window. The compositor enters host render only from a valid record in the picture (read), and frame info over the
   network did not do it on its own (inferred from this run). In neither run did the glasses warp the SDK's frames.
 
-So the SDK's method is: draw 75 ms ahead, say in frame info which pose each frame was drawn for, stream raw poses
-at 50 Hz. Neither recording got the cube onto the 1S, so how it looks there is unknown.
+**Verdict: failed test.** The glasses never entered 3D or host render, so these recordings show what SDK 3.1.2 sent
+in a session that did not work on the 1S. The pose rate, the lack of prediction in the stream, and the 75 ms frame
+lead may not hold for a working session. A working run would need an SDK version that supports the 1S, or other
+glasses it supports.
 
 ## XREAL's SDK compared with Pocket XR
+
+**Caveat: from a failed session** (the glasses never entered 3D or host render), so the SDK column is what it sent
+while not working, not necessarily its normal behaviour.
 
 | | XREAL's SDK (Mac, measured) | Pocket XR host render (builds 10, 11) |
 |---|---|---|
