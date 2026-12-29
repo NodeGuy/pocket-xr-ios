@@ -360,6 +360,23 @@ spaced, while ours arrive in USB bursts, so the newest pose's age varies from fr
 jitter, a constant one as smooth lag); it draws 55.7 ms ahead; it uses frame info instead of the in-picture record;
 and the Mac's display timing is steadier than the iPhone's. Next: build 11's Steady 1 kHz and the lead sweep.
 
+**Steady and lead (2026-12-29, build 11):**
+- **Steady 1 kHz: no difference.** In this build the poses weren't bursty anyway (sample age at send median 0.3 ms,
+  99th 0.8 ms, longest gap 2-4 ms, at most 101 in 100 ms), so timing regularity is ruled out.
+- **Lead 40 ms reduced the jitter**, so the glasses do use each pose as it is: the stream's staleness is the error.
+- **But any lead above 0 made the whole scene jump about 10 px now and then.** Likely cause (inferred): the lead
+  turns each pose by the raw gyro of its own sample, so a noisy sample becomes a wrong pose 40 ms out (10 px is about
+  0.2 deg, a 0.1 rad/s rate error over 40 ms), and the glasses show the newest pose at once. The glasses'
+  `pose_error` count rose only at each test's start (3 per run at lead 0, more with a lead), never during a run, so
+  it isn't the jumps.
+- **How our test differs from RealWarp's frames:** the test draws one fixed straight-ahead picture (record: no turn,
+  pose time 0, frame number always 1) and leaves the whole head turn to the glasses' warp. RealWarp draws every frame
+  from a pose predicted 55.7 ms ahead and says so per frame (that pose, that time, a frame number counting up). That
+  RealWarp needs no lead in its stream suggests the glasses use the frame's pose time or number; not confirmed.
+
+Next (build 12): predict the lead from a smoothed rate (no jumps), and a RealWarp-style option for the test: draw
+every frame from a predicted pose, with that pose, its time and a counting frame number in the record.
+
 ## XREAL's SDK compared with Pocket XR
 
 **Caveat: from a failed session** (the glasses never entered 3D or host render), so the SDK column is what it sent
