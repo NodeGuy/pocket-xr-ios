@@ -1,4 +1,4 @@
-# Host render: where it stands (29 Dec 2026)
+# Host render: where it stands (29 Dec 2026, solved in build 17)
 
 Notes for picking the host render work back up: what works, what we learnt, and the tests still to run. Glasses:
 XREAL 1S (firmware 15.1.03.714, pilot 2.1.0). Phone: iPhone 15 Pro Max, iOS 27.2.1. Mac: Apple-silicon MacBook Pro.
@@ -8,6 +8,10 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
 
 ## Summary
 
+- **Solved (build 17): send scene mode 1 before the poses, and the glasses warp at 90 Hz from the start** (measured,
+  and by eye: "it looked great"). They choose their display rate at the moment the pose stream switches them into
+  host render, and only choose 90 Hz if scene mode 1 is already set. Sent after the poses (our old order), they stay
+  at 60 Hz, and 60 Hz is what showed most of the jitter. See "Solved: 90 Hz from the start" below.
 - **Host render works on the 1S from an iPhone** (measured): scene mode 1, a record in each frame's top two pixel
   rows, and head poses streamed to the glasses' remote tracker. 2D and 3D side by side both hold; the glasses' screen
   must be set to 154" at 4 m.
@@ -25,6 +29,61 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
   angular velocity is the prime suspect for what Pocket XR is missing; build 11 can send it.
 - **Still reliable from those recordings:** the field of view (from the glasses' own calibration, logged by the
   SDK), the pose message's field numbers (field 7 = angular velocity), and frame info's layout.
+
+## Solved: 90 Hz from the start (build 17)
+
+**The jitter was mostly the glasses warping at 60 Hz.** Under host render the glasses take the phone's 60 frames a
+second and show them at either 60 or 90 Hz, re-warping the last frame to the newest streamed pose in between. At 90 Hz
+the picture holds steady; at 60 Hz it jitters in proportion to head speed. The iPhone's output is capped at 60 Hz, but
+that is fine: the 90 Hz comes from the glasses, not the phone.
+
+**What decides 60 or 90** (measured in the glasses' own log, builds 15-17; mechanism inferred):
+
+- The glasses switch into host render when the head-pose stream reaches them naming their remote tracker
+  (`SetPoseGuid`, then `scene_mode changed from: 0 to 1` and `Switch perception type from 2 to 100`). Scene mode 1
+  (10281) is not what switches them; in build 15 they switched about 2 s before our scene mode 1 went out.
+- At that moment they work out their display rate (`Change from vo info resolution:A ... to ... resolution:B`,
+  then `Current brightness perception_type:100 oled_resolution:B key 0:HZ:0`). Resolution 1 is 60 Hz, 3 is 90 Hz.
+- If scene mode 1 is already set, they pick 3 (90 Hz). If not, they pick 1 (60 Hz).
+- They do not work it out again while host render holds, so a scene mode 1 sent afterwards changes nothing. Only
+  leaving and re-entering host render does: every drop we logged came back at 90 Hz, because by then scene mode 1
+  was set. That is why some earlier runs reached 90 Hz part-way through.
+
+**The order that works:** scene mode 1 (10281 = 1) first, then the record in the picture and the pose stream, then
+LSR (205) again. Build 17's log:
+
+```
+388.02  scene mode 1, host render on (10281) -> result 0
+388.03  streaming the head's poses to the glasses
+388.09  [Flinger] scene_mode changed from: 0 to 1
+388.10  [Dove] Change from vo info resolution:1 ... to new vo info resolution:3
+388.35  [Dove] Current brightness perception_type:100 oled_resolution:3 key 0:90:0
+398.65  status: scene:1 percep:100 fps:60_90 src 3840x1078
+```
+
+Held at 90 Hz for the rest of the run with no drops. The glasses' error counts for the run were tiny (not shown 3,
+address mismatch 1, pose error 3).
+
+**Settings for the test** (Settings, The Space, developer): "Scene mode before the poses" on (the default) does the
+above. "Re-enter for 90 Hz" (on by default) is a fallback: if the glasses' log still shows host render at 60 Hz a few
+seconds in, it sends scene mode 0 and 1 once more (one brief flash) and they come back at 90 Hz. With the new order it
+was not needed.
+
+**Other things learnt along the way:**
+
+- The glasses' display mode (10078, read only) reads 5 (3840x1080 at 60) in 3D side by side from the iPhone. Setting
+  it (10079) was not needed and stays unsent.
+- The 1S display can run at 120 Hz, but only with 120 Hz input (a Mac desktop in 2D logged `fps:119_120`). From a
+  60 Hz source under host render the glasses chose 90 Hz.
+- **Pose lead: keep it at 0.** Any lead above 0 made the whole scene jump about 10 px from time to time.
+- **"Drawn per frame" records still fail:** with a record that changes every frame, the glasses drop out of host
+  render every 1-7 s, with their `addr_mismatch` count rising at each drop (their `pose_error` count does not move).
+  Cause not known. The fixed record (no turn, frame 1, the glasses do the whole warp) holds.
+- The glasses' log lines that matter here are kept in the app's log since build 15: `vo info resolution`,
+  `low_delay_config enable`, `dp edid`, `dpu0 fps`, `recenter costs`, and the perception and brightness lines.
+
+**Still to do:** use the same order (scene mode 1 before the poses) outside the developer test, wherever the app turns
+host render on ("Glasses hold the Space" in 2D, and any 3D path).
 
 ## What host render is
 
@@ -54,7 +113,7 @@ Code: `Sources/PocketXRCore/HostRender.swift` (record and pose messages), `HostR
   depth, no dots. Glasses' status: `scene:1 percep:100`, `src 3840x1078`, `fps 59_60`, `pose_error` constant after
   the start.
 
-## What is left: jitter that scales with head speed
+## What was left: jitter that scales with head speed (solved in build 17, see above)
 
 In both axes, proportional to how fast the head turns, none at all when turning slowly. The field of view matches
 (the quad the glasses report fits the record's tangents), so it is not a size or FOV error. (The 4-6% field of view
