@@ -29,6 +29,9 @@ final class HostRenderTest: ObservableObject {
     @Published private(set) var running = false
     /// A short line for the phone: what the test is doing, then its result.
     @Published private(set) var status = ""
+    /// What the glasses say now, for the screen during the test: their display rate, whether host render holds, how
+    /// many times they left it, and a warning when their log isn't open (empty when nothing is known yet).
+    @Published private(set) var glassesLine = ""
 
     /// The record is on the glasses' picture: the Space is drawn with the record's field of view, from straight ahead (the
 /// fixed record) or, with Frames "Drawn per frame", from the predicted head with each frame's own record.
@@ -58,6 +61,7 @@ final class HostRenderTest: ObservableObject {
     private enum Shown { case fixed, frame, network }
     private var shown = Shown.fixed
     private var fixedImage: CGImage?
+    private var fixedBytes = 0
     private var blankImage: CGImage?
     private var infoFailSaid = false
     /// The glasses left host render while frame details went over the network: the full record for the rest of the run.
@@ -68,6 +72,17 @@ final class HostRenderTest: ObservableObject {
     private var backSaid = false
     /// The glasses' clock minus the host's, taken at the run's first frame info.
     private var clockOffset: Int64?
+    /// The record last put in the picture, for the log when the glasses leave host render: its frame number, length,
+    /// pose time, and when (host seconds).
+    private var lastRecord: (frame: UInt64, bytes: Int, poseNs: UInt64, at: Double)?
+    /// Records put in the picture since the glasses last entered host render, and how many changed length.
+    private var recordsSince = 0
+    private var lengthChangesSince = 0
+    /// The glasses left host render this many times this run (not the test's own scene mode 0).
+    private var drops = 0
+    private var liveHz: Int?
+    private var liveHeld = false
+    private var logOpen = true
 
     /// The test's pose stream is running (its timing applied).
     private var streaming = false
@@ -134,6 +149,11 @@ final class HostRenderTest: ObservableObject {
         phase = .asking3D
         stopWhy = nil
         seen = HostRenderTestPlan.Seen()
+        drops = 0
+        liveHz = nil
+        liveHeld = false
+        logOpen = true
+        glassesLine = ""
         sceneAsked = false
         sceneAnswer = nil
         confirmed3D = false
@@ -190,7 +210,34 @@ final class HostRenderTest: ObservableObject {
     /// A kept line of the glasses' own log: its status read, and the part of each frame they read (src) logged plainly.
     private func took(_ line: String) {
         seen.take(line)
-        guard running, let st = HostRenderTestPlan.status(line) else { return }
+        guard running else { return }
+        if let rate = HostRenderTestPlan.displayRate(line) {
+            liveHz = rate.hz
+            liveHeld = rate.perception == 100
+            updateGlassesLine()
+        }
+        if let change = HostRenderTestPlan.sceneChangeFrom(line) {
+            if change == 1, HostRenderTestPlan.sceneChange(line) == 0, recordsDrawn, phase != .ending, !reentering {
+                drops += 1
+                let now = ProcessInfo.processInfo.systemUptime
+                let last = lastRecord.map {
+                    String(format: "frame %llu, %ld bytes, pose time %llu ns, put up %.0f ms before", $0.frame, $0.bytes, $0.poseNs,
+                           (now - $0.at) * 1000)
+                } ?? "none"
+                AppLog.line("host render test: the glasses left host render (drop \(drops)); records since they entered: "
+                            + "\(recordsSince), \(lengthChangesSince) of them a different length; the last record: \(last); "
+                            + "record varies: \(variesInForce)")
+                liveHeld = false
+                updateGlassesLine()
+            } else if change == 0 {
+                recordsSince = 0
+                lengthChangesSince = 0
+            }
+        }
+        guard let st = HostRenderTestPlan.status(line) else { return }
+        if let hz = HostRenderTestPlan.displayHz(fps: st.fps) { liveHz = hz }
+        liveHeld = st.scene == 1 && st.percep == 100
+        updateGlassesLine()
         var size = "not given"
         if let src = st.src {
             switch HostRenderTestPlan.srcFull(src) {
@@ -203,6 +250,20 @@ final class HostRenderTest: ObservableObject {
         let display = HostRenderTestPlan.displayHz(fps: st.fps).map { " (display \($0) Hz)" } ?? ""
         AppLog.line("host render test: glasses status: src \(size), scene \(Self.show(st.scene)), percep \(Self.show(st.percep)), "
                     + "fps \(st.fps ?? "?")\(display)\(held)")
+    }
+
+    /// What the record varies this run, as drawn (PoseTiming.RecordVaries.inForce).
+    private var variesInForce: String {
+        timing.recordVaries.inForce(perFrame: drawsPerFrame).map { "\($0)" } ?? "nothing (the fixed record)"
+    }
+
+    private func updateGlassesLine() {
+        var parts = [String]()
+        if !logOpen { parts.append(L("The glasses' log is not open: no display rate this run")) }
+        if let hz = liveHz { parts.append(String(format: L("Glasses display: %ld Hz"), hz)) }
+        if recordsDrawn { parts.append(liveHeld ? L("host render held") : L("host render not held")) }
+        if drops > 0 { parts.append(String(format: L("left it %ld times"), drops)) }
+        glassesLine = parts.joined(separator: ", ")
     }
 
     private func wentToBackground() {
@@ -260,8 +321,12 @@ final class HostRenderTest: ObservableObject {
         let log = await GlassesControl.shared.testStep(.netLogOn(link: links), timeoutS: 20)
         if let log {
             AppLog.line("host render test: the glasses' log " + (log.ok ? "on" : "not on (result \(Self.show(log.result))); the test goes on without it"))
+            logOpen = log.ok
+            updateGlassesLine()
         } else {
             AppLog.line("host render test: the glasses' log: no answer from the settings thread; the test goes on without it")
+            logOpen = false
+            updateGlassesLine()
         }
         guard healthy() else { return }
 
@@ -543,6 +608,7 @@ final class HostRenderTest: ObservableObject {
         CATransaction.commit()
         layerWindow = window
         fixedImage = image
+        fixedBytes = record.count
         shown = .fixed
         frameNumber = 0
         perFrameFailed = false
@@ -551,7 +617,11 @@ final class HostRenderTest: ObservableObject {
         networkSaid = false
         backSaid = false
         clockOffset = nil
+        lastRecord = (HostRenderTestPlan.frame, record.count, 0, ProcessInfo.processInfo.systemUptime)
+        recordsSince = 0
+        lengthChangesSince = 0
         recordsDrawn = true
+        updateGlassesLine()
         GlassesControl.shared.setTestRecordShown(true)
         return true
     }
@@ -578,16 +648,29 @@ final class HostRenderTest: ObservableObject {
                 AppLog.line("host render test: frame details back in the picture (the fixed record; said once)")
             }
         }
+        let varies = timing.recordVaries
         guard let head else {
+            if varies == .frameOnly, phase != .ending {
+                // Fixed frames, but the frame number counting up: only the frame number changes.
+                guard putRecord(HostRenderTestPlan.frameRecord(head: .identity, poseNs: 0, frame: nextFrame()), poseNs: 0, frame: frameNumber)
+                else { return }
+                if shown != .frame {
+                    AppLog.line("host render test: fixed frames, the record's frame number counting up (no turn, pose time 0)")
+                }
+                shown = .frame
+                return
+            }
             showFixed("frames drawn straight ahead again, the fixed record back")
             return
         }
         let s = HostRenderLink.shared.newestSample
         // "The newest pose": the very sample the frame was drawn from, its own stamp; else the predicted time mapped.
         let drawnNs = SpaceController.shared.frameDeviceNs
-        let poseNs = drawnNs != 0 ? drawnNs
+        let timeNs = drawnNs != 0 ? drawnNs
             : HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s?.hostTime ?? .nan, sampleDeviceNs: s?.deviceNs ?? 0)
-        let frame = nextFrame()
+        // "Record varies": the fields not varied stay as the fixed record's (pose time 0, frame 1).
+        let poseNs = varies.time ? timeNs : 0
+        let frame = varies.frame ? nextFrame() : HostRenderTestPlan.frame
         let record = HostRenderTestPlan.frameRecord(head: head, poseNs: poseNs, frame: frame)
         guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
             perFrameFailed = true
@@ -597,11 +680,12 @@ final class HostRenderTest: ObservableObject {
             return
         }
         for l in layers { l.contents = image }
+        noteRecord(record.count, poseNs: poseNs, frame: frame)
         if shown != .frame {
             let ahead = s.map { String(format: "%.1f", (target - $0.hostTime) * 1000) } ?? "?"
             AppLog.line("host render test: frames drawn per frame (\(drawnNs != 0 ? "the newest pose" : "the predicted head")), the full record in the picture; frame "
                         + "\(frame)'s record \(record.count) bytes, pose time \(poseNs) ns on the glasses' clock "
-                        + "(\(ahead) ms past the newest sample)")
+                        + "(\(ahead) ms past the newest sample); varies: \(variesInForce)")
         }
         shown = .frame
     }
@@ -640,6 +724,7 @@ final class HostRenderTest: ObservableObject {
         }
         layers[0].contents = image
         layers[1].contents = black
+        noteRecord(simple.count, poseNs: poseNs, frame: frame)
         if shown != .network, !networkSaid {
             networkSaid = true
             AppLog.line("host render test: frame details over the network: frame info (\(info.count) bytes) before each frame, "
@@ -649,6 +734,24 @@ final class HostRenderTest: ObservableObject {
         }
         shown = .network
         return true
+    }
+
+    /// [record] on both layers (the frame number only test); falls back to the fixed record if it doesn't fit.
+    @discardableResult
+    private func putRecord(_ record: [UInt8], poseNs: UInt64, frame: UInt64) -> Bool {
+        guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
+            showFixed("a frame record didn't fit, the fixed record back")
+            return false
+        }
+        for l in layers { l.contents = image }
+        noteRecord(record.count, poseNs: poseNs, frame: frame)
+        return true
+    }
+
+    private func noteRecord(_ bytes: Int, poseNs: UInt64, frame: UInt64) {
+        if let last = lastRecord, last.bytes != bytes { lengthChangesSince += 1 }
+        recordsSince += 1
+        lastRecord = (frame, bytes, poseNs, ProcessInfo.processInfo.systemUptime)
     }
 
     /// The next frame number, counting up from 1 each run (0 skipped).
@@ -663,6 +766,7 @@ final class HostRenderTest: ObservableObject {
         guard shown != .fixed, let image = fixedImage else { return }
         for l in layers { l.contents = image }
         shown = .fixed
+        noteRecord(fixedBytes, poseNs: 0, frame: HostRenderTestPlan.frame)
         if let why { AppLog.line("host render test: \(why)") }
     }
 

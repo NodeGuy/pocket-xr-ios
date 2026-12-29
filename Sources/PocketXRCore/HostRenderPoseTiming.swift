@@ -38,6 +38,42 @@ public enum PoseTiming {
         }
     }
 
+    /// Which of the record's fields change from frame to frame, to find the one that makes the glasses leave host render
+    /// (build 18). The others stay as in the fixed record: no turn, pose time 0, frame 1.
+    public enum RecordVaries: Int, CaseIterable, Sendable, CustomStringConvertible {
+        /// Drawn per frame: the pose, the pose time and the frame number (builds 12 to 17).
+        case all
+        /// Drawn per frame: the pose only (frame 1, pose time 0 every frame).
+        case pose
+        /// Drawn per frame: the pose and the frame number (pose time 0).
+        case poseFrame
+        /// Drawn per frame: the pose and the pose time (frame 1).
+        case poseTime
+        /// Fixed frames (drawn straight ahead), the frame number counting up: only the frame number changes.
+        case frameOnly
+
+        public var description: String {
+            switch self {
+            case .all: return "pose, time and frame number"
+            case .pose: return "the pose only"
+            case .poseFrame: return "the pose and frame number"
+            case .poseTime: return "the pose and pose time"
+            case .frameOnly: return "the frame number only (no turn)"
+            }
+        }
+        public var pose: Bool { self != .frameOnly }
+        public var time: Bool { self == .all || self == .poseTime }
+        public var frame: Bool { self == .all || self == .poseFrame || self == .frameOnly }
+
+        /// What the record really does with frames drawn per frame or not ([perFrame]): the pose varies only per
+        /// frame, so "frame number only" drawn per frame is the pose and frame number, and the per-frame choices with
+        /// fixed frames are the fixed record (nil).
+        public func inForce(perFrame: Bool) -> RecordVaries? {
+            if perFrame { return self == .frameOnly ? .poseFrame : self }
+            return self == .frameOnly ? .frameOnly : nil
+        }
+    }
+
     /// The time a per-frame record (Options.perFrame) is drawn for and names.
     public enum FramePose: Int, CaseIterable, Sendable, CustomStringConvertible {
         /// The newest sensor sample's time and orientation, unpredicted: a pose the glasses were streamed (build 15).
@@ -89,10 +125,14 @@ public enum PoseTiming {
         /// The host render test only: scene mode 1 before the record and the poses (they start host render), so the
         /// glasses pick their host display rate (90 Hz) when it starts; else after them, as xreal-spatial-desk.
         public var sceneFirst = true
+        /// The host render test only: which of the record's fields change each frame (RecordVaries). .frameOnly applies
+        /// to fixed frames, the others to frames drawn per frame.
+        public var recordVaries = RecordVaries.all
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
-                    framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true) {
+                    framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true,
+                    recordVaries: RecordVaries = .all) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -104,6 +144,7 @@ public enum PoseTiming {
             self.framePose = framePose
             self.reenterFor90 = reenterFor90
             self.sceneFirst = sceneFirst
+            self.recordVaries = recordVaries
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -122,7 +163,8 @@ public enum PoseTiming {
                 + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
                 + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame (\(framePose))" : "fixed"), "
                 + "details \(frameInfo ? "over the network" : "in the picture"), re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), "
-                + "scene mode \(sceneFirst ? "before" : "after") the poses"
+                + "scene mode \(sceneFirst ? "before" : "after") the poses, record varies: "
+                + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)")
         }
     }
 

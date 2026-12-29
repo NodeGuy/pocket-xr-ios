@@ -29,11 +29,25 @@ public final class GlassesNetLog: @unchecked Sendable {
     }
 
     /// The phone's and the glasses' addresses in a link's `via` ("en3 (169.254.2.10 -> 169.254.2.1)"), if it names them.
-    public static func addresses(via: String) -> (local: String, glasses: String)? {
+    /// [allowUnbound]: for a link that came up unbound, the interface that reaches its address now (a guess, so only
+    /// the host render test asks for it).
+    public static func addresses(via: String, allowUnbound: Bool = false) -> (local: String, glasses: String)? {
         let re = try! NSRegularExpression(pattern: "\\((169\\.254\\.\\d+\\.\\d+) -> (169\\.254\\.\\d+\\.\\d+)\\)")
-        guard let m = re.firstMatch(in: via, range: NSRange(via.startIndex..., in: via)),
-              let a = Range(m.range(at: 1), in: via), let b = Range(m.range(at: 2), in: via) else { return nil }
-        return (String(via[a]), String(via[b]))
+        if let m = re.firstMatch(in: via, range: NSRange(via.startIndex..., in: via)),
+           let a = Range(m.range(at: 1), in: via), let b = Range(m.range(at: 2), in: via) {
+            return (String(via[a]), String(via[b]))
+        }
+        // A link that came up unbound ("169.254.1.1, unbound", before the interface was ready): the interface that
+        // reaches that address now.
+        guard allowUnbound else { return nil }
+        return unbound(via, routes: GlassesNet.routes().map { ($0.local, $0.glasses) })
+    }
+
+    /// For "<glasses address>, unbound": the (local, glasses) pair among [routes] with that glasses address; else nil.
+    static func unbound(_ via: String, routes: [(local: String, glasses: String)]) -> (local: String, glasses: String)? {
+        guard via.hasSuffix(", unbound") else { return nil }
+        let host = String(via.dropLast(", unbound".count))
+        return routes.first { $0.glasses == host }
     }
 
     /// The newest display rate the glasses' log gave (HostRenderTestPlan.displayRate), and when (host seconds).

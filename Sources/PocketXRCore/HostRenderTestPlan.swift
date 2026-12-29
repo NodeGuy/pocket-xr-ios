@@ -32,7 +32,7 @@ public enum HostRenderTestPlan {
     /// try here waits the control link's 3 s for its answer).
     public static let sceneOffTries = 3
     /// The record's frame number: one record, the same every frame.
-    static let frame: UInt64 = 1
+    public static let frame: UInt64 = 1
 
     /// A rectangle of the glasses' picture, pixels from its top left corner.
     public struct PixelRect: Equatable, Sendable, CustomStringConvertible {

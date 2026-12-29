@@ -1212,7 +1212,8 @@ extension SettingsControl {
             } else {
                 plog("host render test: the glasses' display mode (10078, read only): no answer")
             }
-            guard let at = GlassesNetLog.addresses(via: l.via), GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) else {
+            guard let at = GlassesNetLog.addresses(via: l.via, allowUnbound: true),
+                  GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) else {
                 plog("host render test: the glasses' log not opened (link \(l.via))")
                 return answer
             }

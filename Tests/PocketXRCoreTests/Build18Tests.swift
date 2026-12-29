@@ -1,0 +1,44 @@
+import XCTest
+@testable import PocketXRCore
+
+/// Build 18: which record fields vary per frame, and the glasses' log over a link that came up unbound.
+final class Build18Tests: XCTestCase {
+    func testRecordVariesFields() {
+        typealias V = PoseTiming.RecordVaries
+        XCTAssertEqual(PoseTiming.Options().recordVaries, .all, "default keeps builds 12-17's per-frame record")
+        XCTAssertTrue(V.all.pose && V.all.time && V.all.frame)
+        XCTAssertTrue(V.pose.pose && !V.pose.time && !V.pose.frame)
+        XCTAssertTrue(V.poseFrame.pose && !V.poseFrame.time && V.poseFrame.frame)
+        XCTAssertTrue(V.poseTime.pose && V.poseTime.time && !V.poseTime.frame)
+        XCTAssertTrue(!V.frameOnly.pose && !V.frameOnly.time && V.frameOnly.frame)
+    }
+
+    func testFrameOnlyRecordDiffersFromFixedOnlyInFrame() {
+        let fixed = HostRenderTestPlan.record()
+        let same = HostRenderTestPlan.frameRecord(head: .identity, poseNs: 0, frame: HostRenderTestPlan.frame)
+        XCTAssertEqual(fixed, same, "identity, time 0, frame 1 is exactly the fixed record")
+        let next = HostRenderTestPlan.frameRecord(head: .identity, poseNs: 0, frame: 2)
+        XCTAssertEqual(next.count, fixed.count, "small frame numbers keep the record's length")
+        XCTAssertNotEqual(next, fixed)
+    }
+
+    func testUnboundLinkFindsTheRoute() {
+        let routes = [(local: "169.254.2.10", glasses: "169.254.2.1"), (local: "169.254.1.10", glasses: "169.254.1.1")]
+        XCTAssertEqual(GlassesNetLog.unbound("169.254.1.1, unbound", routes: routes)?.local, "169.254.1.10")
+        XCTAssertEqual(GlassesNetLog.unbound("169.254.2.1, unbound", routes: routes)?.local, "169.254.2.10")
+        XCTAssertNil(GlassesNetLog.unbound("169.254.1.1, unbound", routes: []))
+        XCTAssertNil(GlassesNetLog.unbound("en3 (169.254.2.10 -> 169.254.2.1)", routes: routes))
+        XCTAssertEqual(GlassesNetLog.addresses(via: "en3 (169.254.2.10 -> 169.254.2.1)")?.local, "169.254.2.10")
+    }
+}
+
+final class Build18InForceTests: XCTestCase {
+    func testInForce() {
+        typealias V = PoseTiming.RecordVaries
+        XCTAssertEqual(V.frameOnly.inForce(perFrame: true), .poseFrame, "the pose varies whenever frames are drawn per frame")
+        XCTAssertEqual(V.frameOnly.inForce(perFrame: false), .frameOnly)
+        XCTAssertNil(V.pose.inForce(perFrame: false), "per-frame choices with fixed frames: the fixed record")
+        XCTAssertEqual(V.poseTime.inForce(perFrame: true), .poseTime)
+        XCTAssertNil(GlassesNetLog.addresses(via: "169.254.1.1, unbound"), "outside the test an unbound link opens no log")
+    }
+}

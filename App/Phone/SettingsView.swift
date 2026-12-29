@@ -123,6 +123,12 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 4)
                 }
+                if hostRenderTest.running, !hostRenderTest.glassesLine.isEmpty {
+                    Text(hostRenderTest.glassesLine)
+                        .font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 4)
+                }
                 hostRenderTimingRows
             }
             .themedCard(padding: 14)
@@ -197,6 +203,15 @@ struct SettingsView: View {
                 Text(L("Predicted")).tag(PoseTiming.FramePose.predicted)
             }
             .pickerStyle(.segmented)
+            Picker(L("Record varies"), selection: Binding(get: { t.recordVaries }, set: { v in edit { $0.recordVaries = v } })) {
+                Text(L("Pose, time and frame (per frame)")).tag(PoseTiming.RecordVaries.all)
+                Text(L("Pose only (per frame)")).tag(PoseTiming.RecordVaries.pose)
+                Text(L("Pose and frame number (per frame)")).tag(PoseTiming.RecordVaries.poseFrame)
+                Text(L("Pose and pose time (per frame)")).tag(PoseTiming.RecordVaries.poseTime)
+                Text(L("Frame number only (fixed frames)")).tag(PoseTiming.RecordVaries.frameOnly)
+            }
+            .pickerStyle(.menu)
+            .tint(Theme.accent)
             Toggle(L("Re-enter for 90 Hz"), isOn: Binding(get: { t.reenterFor90 }, set: { v in edit { $0.reenterFor90 = v } }))
                 .tint(Theme.accent).foregroundStyle(Theme.ink)
             Toggle(L("Scene mode before the poses"), isOn: Binding(get: { t.sceneFirst }, set: { v in edit { $0.sceneFirst = v } }))
