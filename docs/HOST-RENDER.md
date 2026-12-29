@@ -312,6 +312,10 @@ not have warped these frames. What the SDK sent:
   pose GUID changes per run (0x23e5, then 0x2432; frame info carries the same). Player.log only repeated "Custom log
   error handler: string pointer is null". Possibly SDK 3.1.2 doesn't fully support the 1S (it also failed to find
   the 1S's screen).
+- **The glasses never entered 3D** after Enter XR Experience (seen on a later run), though the signal was 3840x1080.
+  So they stayed in their normal mode showing the Mac's picture, which was black: the SDK's frames never reached the
+  window. The compositor enters host render only from a valid record in the picture (read), and frame info over the
+  network did not do it on its own (inferred from this run). In neither run did the glasses warp the SDK's frames.
 
 So the SDK's method is: draw 75 ms ahead, say in frame info which pose each frame was drawn for, stream raw poses
 at 50 Hz. Neither recording got the cube onto the 1S, so how it looks there is unknown.
