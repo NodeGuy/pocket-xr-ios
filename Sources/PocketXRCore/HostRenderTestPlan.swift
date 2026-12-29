@@ -145,10 +145,89 @@ public enum HostRenderTestPlan {
                       fps: first(fpsRe, line), src: first(srcRe, line))
     }
 
+    /// The display rate in a brightness line (`Current brightness perception_type:100 oled_resolution:3 key 0:90:0`):
+    /// the tracker (2 the glasses' own, 100 host render's remote one), their display mode number and its rate, Hz. The
+    /// glasses log one each time the display is set up again.
+    public struct DisplayRate: Equatable, Sendable, CustomStringConvertible {
+        public var perception: Int
+        public var oled: Int
+        public var hz: Int
+        public init(perception: Int, oled: Int, hz: Int) {
+            self.perception = perception
+            self.oled = oled
+            self.hz = hz
+        }
+        public var description: String { "\(hz) Hz (display mode \(oled), tracker \(perception))" }
+    }
+
+    static let rateRe = try! NSRegularExpression(pattern: "perception_type:(\\d+)\\s+oled_resolution:(\\d+)\\s+key\\s+\\d+:(\\d+)")
+
+    /// The display rate a brightness line gives, else nil.
+    public static func displayRate(_ line: String) -> DisplayRate? {
+        guard let m = rateRe.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), m.numberOfRanges > 3 else { return nil }
+        func n(_ i: Int) -> Int? { Range(m.range(at: i), in: line).flatMap { Int(line[$0]) } }
+        guard let p = n(1), let o = n(2), let hz = n(3), hz > 0, hz <= 1000 else { return nil }
+        return DisplayRate(perception: p, oled: o, hz: hz)
+    }
+
+    /// The display rate, Hz, in a status line's fps ("60_90": 60 frames in, the display at 90), else nil.
+    public static func displayHz(fps: String?) -> Int? {
+        guard let f = fps else { return nil }
+        let parts = f.split(separator: "_")
+        guard parts.count == 2 else { return nil }
+        return Int(parts[1])
+    }
+
+    /// The glasses' running error counts (`not_shown:272 skip:10 addr_mismatch:7 pose_error:15 metadata_size_error:0`),
+    /// counted since they started, so a run's own is the change between its first and last line.
+    public struct Counts: Equatable, Sendable {
+        public var notShown = 0, skip = 0, addrMismatch = 0, poseError = 0, metadataSize = 0
+        public init(notShown: Int = 0, skip: Int = 0, addrMismatch: Int = 0, poseError: Int = 0, metadataSize: Int = 0) {
+            self.notShown = notShown
+            self.skip = skip
+            self.addrMismatch = addrMismatch
+            self.poseError = poseError
+            self.metadataSize = metadataSize
+        }
+
+        /// [self] minus [earlier], field by field (a count that went down, the glasses restarting, counts from 0).
+        public func since(_ earlier: Counts) -> Counts {
+            func d(_ a: Int, _ b: Int) -> Int { a >= b ? a - b : a }
+            return Counts(notShown: d(notShown, earlier.notShown), skip: d(skip, earlier.skip),
+                          addrMismatch: d(addrMismatch, earlier.addrMismatch), poseError: d(poseError, earlier.poseError),
+                          metadataSize: d(metadataSize, earlier.metadataSize))
+        }
+
+        public var line: String {
+            "not shown \(notShown), skipped \(skip), address mismatch \(addrMismatch), pose error \(poseError), metadata size \(metadataSize)"
+        }
+    }
+
+    static let countsRe = try! NSRegularExpression(
+        pattern: "not_shown:(\\d+)\\s+skip:(\\d+)\\s+addr_mismatch:(\\d+)\\s+pose_error:(\\d+)\\s+metadata_size_error:(\\d+)")
+
+    /// The error counts in a counts line, else nil.
+    public static func counts(_ line: String) -> Counts? {
+        guard let m = countsRe.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), m.numberOfRanges > 5 else { return nil }
+        var v = [Int]()
+        for i in 1...5 {
+            guard let r = Range(m.range(at: i), in: line), let n = Int(line[r]) else { return nil }
+            v.append(n)
+        }
+        return Counts(notShown: v[0], skip: v[1], addrMismatch: v[2], poseError: v[3], metadataSize: v[4])
+    }
+
     /// The scene mode a `scene_mode changed from: a to b` line went to, else nil.
     public static func sceneChange(_ line: String) -> Int? {
         guard let m = changedRe.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), m.numberOfRanges > 2,
               let r = Range(m.range(at: 2), in: line) else { return nil }
+        return Int(line[r])
+    }
+
+    /// The scene mode a `scene_mode changed from: a to b` line came from, else nil.
+    public static func sceneChangeFrom(_ line: String) -> Int? {
+        guard let m = changedRe.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)), m.numberOfRanges > 2,
+              let r = Range(m.range(at: 1), in: line) else { return nil }
         return Int(line[r])
     }
 
@@ -178,12 +257,31 @@ public enum HostRenderTestPlan {
         /// A status line read the whole input (srcFull), and one read less of it.
         public var srcFullSeen = false
         public var srcShrunkSeen = false
+        /// The run's first and newest error counts (Counts); their difference is the run's own.
+        public var firstCounts: Counts?
+        public var lastCounts: Counts?
+        /// Times the glasses' log said scene mode went from 1 to 0 (the test's own re-entry and end included).
+        public var sceneDrops = 0
+        /// The display rates the glasses gave under host render (tracker 100), each once, in the order seen.
+        public var hostRates = [Int]()
         public init() {}
+
+        /// The run's own error counts, or nil before two counts lines.
+        public var runCounts: Counts? {
+            guard let a = firstCounts, let b = lastCounts else { return nil }
+            return b.since(a)
+        }
 
         public mutating func take(_ line: String) {
             if let change = HostRenderTestPlan.sceneChange(line) {
                 if change == 1 { scene1 = true } else { holdingNow = false }
+                if change == 0, HostRenderTestPlan.sceneChangeFrom(line) == 1 { sceneDrops += 1 }
             }
+            if let c = HostRenderTestPlan.counts(line) {
+                if firstCounts == nil { firstCounts = c }
+                lastCounts = c
+            }
+            if let r = HostRenderTestPlan.displayRate(line), r.perception == 100, !hostRates.contains(r.hz) { hostRates.append(r.hz) }
             guard let s = HostRenderTestPlan.status(line) else { return }
             statusLines += 1
             holdingNow = s.scene == 1 && s.percep == 100
@@ -200,6 +298,7 @@ public enum HostRenderTestPlan {
                 }
             }
             if let f = s.fps, !fps.contains(f) { fps.append(f) }
+            if s.percep == 100, let hz = HostRenderTestPlan.displayHz(fps: s.fps), !hostRates.contains(hz) { hostRates.append(hz) }
         }
     }
 
@@ -219,7 +318,10 @@ public enum HostRenderTestPlan {
         let held = seen.held ? "yes" : seen.scene1 ? "no (scene 1 seen, never with tracker 100)" : "no (no scene 1 seen)"
         let src = seen.srcSizes.isEmpty ? "none" : seen.srcSizes.joined(separator: ", ")
         let fps = seen.fps.isEmpty ? "" : "; fps \(seen.fps.joined(separator: ", "))"
+        let rates = seen.hostRates.isEmpty ? "" : "; display under host render " + seen.hostRates.map { "\($0) Hz" }.joined(separator: ", ")
+        let errors = seen.runCounts.map { "; the glasses' errors this run: \($0.line)" } ?? ""
         return "\(why); 3D confirmed \(confirmed3D ? "yes" : "no"); scene mode 1 \(answer); scene:1 percep:100 seen \(held); "
-            + "src full size \(srcVerdict(seen)) (src \(src)) in \(seen.statusLines) status lines\(fps)"
+            + "src full size \(srcVerdict(seen)) (src \(src)) in \(seen.statusLines) status lines\(fps)\(rates); "
+            + "scene 1 to 0 \(seen.sceneDrops) times (the test's own included)\(errors)"
     }
 }

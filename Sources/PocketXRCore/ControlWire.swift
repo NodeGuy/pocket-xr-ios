@@ -34,10 +34,15 @@ public enum ControlWire {
     /// The glasses' own picture distance (0x28A0), metres: read only, logged when host render starts, as a small picture of
     /// their own was seen to go with records not read (xreal-spatial-desk).
     public static let distanceGet = 10400
+    /// The glasses' current display mode number (0x275E, "get current EDID"): read only, logged when the host render
+    /// test starts, to see which mode the glasses are in (it decides their display rate under host render). Read by
+    /// XREAL's own SDK and by Pocket XR for Android. Setting it (10079) stays refused.
+    public static let displayModeGet = 10078
 
     public static let sendable: Set<Int> = [
         heartbeat, stereoGet, stereoSet, ultrawideGet, ultrawideSet, sizeRange, sizeGet, sizeSet,
         anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode, netLog, distanceGet,
+        displayModeGet,
     ]
     public static let forbidden: Set<Int> = [10079, 10325, 10326, 10327, 10328]
     public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog]

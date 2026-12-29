@@ -1071,6 +1071,12 @@ extension SettingsControl {
         /// a silent no-op). Only on control link number [link], open at least HostRenderTestPlan.minUpS, with 3D read
         /// back as 1 and Ultrawide as 0 just before, and the record on the glasses' screen (setTestRecordShown).
         case sceneOn(link: Int)
+        /// Once host render holds with the display at 60 Hz: scene mode 0, then, once the glasses' log says the display is
+        /// back at 90 Hz under their own tracker (or [waitS] has passed), scene mode 1 again, with no set gap between
+        /// them, so host render is entered again at 90 Hz. Under the same guards as sceneOn, checked before the 0 and
+        /// again before the 1; the 1 is not sent if the test ended meanwhile (the end's scene mode 0 then has nothing
+        /// to turn off).
+        case sceneReenter(link: Int, waitS: Double)
         /// Scene mode 0 (10281, an empty request), up to [tries] times until answered, then the glasses' log off (10280,
         /// an empty request) and the listener closed, as host render's own off. Runs even after endTest.
         case sceneOff(tries: Int)
@@ -1085,6 +1091,9 @@ extension SettingsControl {
         public var stereo: Int?
         /// Seconds the control link has been open; nil with no link.
         public var linkOpenS: Double?
+
+        /// The re-entry only: whether scene mode 1 is taken (or may be) after it.
+        public var sceneHeld: Bool?
 
         public init(ok: Bool, result: Int? = nil, stereo: Int? = nil, linkOpenS: Double? = nil) {
             self.ok = ok
@@ -1159,7 +1168,7 @@ extension SettingsControl {
         }
         // A step for one control link never goes out on another (a re-plug opened a new one since).
         switch step {
-        case .netLogOn(let want), .sceneOn(let want):
+        case .netLogOn(let want), .sceneOn(let want), .sceneReenter(let want, _):
             if want != state.linksOpened {
                 plog("host render test: \(step): the control link is number \(state.linksOpened), not \(want); not sent")
                 return answer
@@ -1195,6 +1204,12 @@ extension SettingsControl {
             let size = l.get(ControlWire.sizeGet)?.value, distance = l.get(ControlWire.distanceGet)?.value
             plog("host render test: the glasses' own picture: size \(size.map { String(format: "%.2f", $0) } ?? "?"), "
                  + "distance \(distance.map { String(format: "%.1f m", $0) } ?? "?")")
+            // Read only: which display mode the glasses are in (it decides their display rate under host render).
+            if let mode = l.get(ControlWire.displayModeGet) {
+                plog("host render test: the glasses' display mode (10078, read only): result \(mode.result), value \(mode.value.map { String(format: "%.0f", $0) } ?? "none (0)")")
+            } else {
+                plog("host render test: the glasses' display mode (10078, read only): no answer")
+            }
             guard let at = GlassesNetLog.addresses(via: l.via), GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) else {
                 plog("host render test: the glasses' log not opened (link \(l.via))")
                 return answer
@@ -1244,10 +1259,82 @@ extension SettingsControl {
             if a != nil { sceneOffUnanswered = 0 }
             answer.result = a?.result
             answer.ok = a?.result == 0
+        case .sceneReenter(_, let waitS):
+            // Whatever happens, the answer says whether scene mode 1 is still (or again) taken.
+            // (Each early exit breaks out of the switch, so this runs before the answer is returned.)
+            var heldUnsure = false
+            defer { answer.sceneHeld = heldUnsure ? false : sceneSent }
+            guard sceneSent else {
+                plog("host render test: re-entry: scene mode 1 was not taken; nothing sent")
+                break
+            }
+            guard recordShown, l.get(ControlWire.stereoGet)?.flag == 1, l.get(ControlWire.ultrawideGet)?.flag == 0 else {
+                plog("host render test: re-entry: the record is not on screen, or the glasses are not in 3D side by side; nothing sent")
+                break
+            }
+            // The usual gap after the last set (sceneOn's 1); only the 0 and the 1 that follows it go out with none.
+            paceSet()
+            if !stillTesting(run) || l.closed {
+                plog("host render test: re-entry: the test ended while waiting to send; nothing sent")
+                break
+            }
+            let sentAt = ProcessInfo.processInfo.systemUptime
+            guard let off = sceneRequest(l, false) else {
+                // Unanswered: it may or may not have been taken; the end's scene mode 0 goes out as before.
+                plog("host render test: re-entry: scene mode 0 not answered; scene mode 1 not sent again")
+                heldUnsure = true // it may have been taken: not counted as held (the end's 0 still goes out)
+                break
+            }
+            lastSetAt = Date()
+            sceneOffUnanswered = 0
+            guard off.result == 0 else {
+                plog("host render test: re-entry: scene mode 0 refused (result \(off.result)); scene mode 1 not sent again")
+                break
+            }
+            sceneSent = false
+            Self.sceneLeftOn = false
+            // The glasses' log says when the display is set up again for their own tracker; 90 Hz there is the sign.
+            // Lines from [sentAt] on count (one may come before the 0's answer); the wait counts from the answer.
+            let answeredAt = ProcessInfo.processInfo.systemUptime
+            var seen: HostRenderTestPlan.DisplayRate?
+            while ProcessInfo.processInfo.systemUptime - answeredAt < waitS, stillTesting(run), !l.closed {
+                if let r = GlassesNetLog.shared.displayRate(since: sentAt), r.perception != 100 {
+                    seen = r
+                    if r.hz >= 90 { break }
+                }
+                Thread.sleep(forTimeInterval: 0.005)
+            }
+            let waited = ProcessInfo.processInfo.systemUptime - sentAt
+            guard stillTesting(run), !l.closed else {
+                plog(String(format: "host render test: re-entry: the test ended, the app is quitting or the record left the screen during the %.0f ms wait; scene mode 1 not sent again", waited * 1000))
+                break
+            }
+            // The glasses' own menu works at scene mode 0: still 3D side by side and not Ultrawide, else no 1.
+            let stereo: Int? = l.get(ControlWire.stereoGet)?.flag
+            let wide: Int? = l.get(ControlWire.ultrawideGet)?.flag
+            guard stereo == 1, wide == 0, stillTesting(run), !l.closed else {
+                plog("host render test: re-entry: 3D reads \(Self.show(stereo)), Ultrawide \(Self.show(wide)) after scene mode 0 (or the test ended); scene mode 1 not sent again")
+                break
+            }
+            plog(String(format: "host render test: re-entry: after scene mode 0 the glasses' display read %@ after %.0f ms; scene mode 1 again",
+                        seen.map { $0.description } ?? "nothing", waited * 1000))
+            Self.sceneLeftOn = true
+            let a = sceneRequest(l, true)
+            lastSetAt = Date()
+            // Unanswered: may be on; the end turns it off.
+            sceneSent = a == nil || a?.result == 0
+            answer.result = a?.result
+            answer.ok = a?.result == 0
         case .linkAge, .sceneOff:
             break
         }
         return answer
+    }
+
+    /// Whether test run [run] may still send: current, not ended, the record on screen, the app not quitting.
+    private func stillTesting(_ run: Int) -> Bool {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        return testRecordShown && !testOver && run == testRun && !leaving
     }
 
     /// The test's scene mode 0 has run: the jobs held for it go on (only for the run still current).

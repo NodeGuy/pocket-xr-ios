@@ -259,6 +259,8 @@ final class Probe: @unchecked Sendable {
     /// [control]: start the glasses' control link once the glasses are known (not with the Simulator's test host).
     private func read(_ fd: Int32, control: Bool) {
         let framer = ImuFramer()
+        var skipped = 0
+        var lastSkipLog = -Double.infinity
         // 0.1.1: the first quarter second tells an Aura from a One by gravity, unless the user picked them; the
         // control link starts after it, so the glasses are set up as what they are.
         var guess = AxesGuess()
@@ -291,7 +293,16 @@ final class Probe: @unchecked Sendable {
             }
             let now = ProcessInfo.processInfo.systemUptime
             lastData = now
-            let samples = framer.feed(Array(buf[0..<n]))
+            // Readings no head could give (ImuSample.plausible) are skipped, so one spike can't throw the pose.
+            let all = framer.feed(Array(buf[0..<n]))
+            let samples = all.filter { $0.plausible }
+            if samples.count != all.count {
+                skipped += all.count - samples.count
+                if now - lastSkipLog >= 10 {
+                    lastSkipLog = now
+                    AppLog.line("probe: \(skipped) sensor reading(s) skipped so far as impossible (not finite, beyond the sensors' range, or all zeros)")
+                }
+            }
             lock.lock()
             let f = fusion
             lock.unlock()

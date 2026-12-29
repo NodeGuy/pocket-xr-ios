@@ -192,6 +192,13 @@ struct SettingsView: View {
                 Text(L("Over the network")).tag(true)
             }
             .pickerStyle(.segmented)
+            Picker(L("Per-frame pose"), selection: Binding(get: { t.framePose }, set: { v in edit { $0.framePose = v } })) {
+                Text(L("Newest pose")).tag(PoseTiming.FramePose.newest)
+                Text(L("Predicted")).tag(PoseTiming.FramePose.predicted)
+            }
+            .pickerStyle(.segmented)
+            Toggle(L("Re-enter for 90 Hz"), isOn: Binding(get: { t.reenterFor90 }, set: { v in edit { $0.reenterFor90 = v } }))
+                .tint(Theme.accent).foregroundStyle(Theme.ink)
         }
         .padding(.vertical, 6)
     }

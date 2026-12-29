@@ -13,6 +13,21 @@ public struct ImuSample: Equatable, Sendable {
         self.accel = accel
         self.temperature = temperature
     }
+
+    /// Readings above these are not a head moving: a spike or a corrupted report (the 1S's gyro range is ±2000 °/s,
+    /// about 35 rad/s; its accelerometer's ±16 g).
+    public static let maxGyro = 40.0
+    public static let maxAccel = 20 * 9.81
+
+    /// Whether the sample could be a real reading: finite, within the sensors' ranges, and not all zeros (an empty
+    /// report). One bad sample would otherwise throw the head pose (and a pose lead turning forward from it) out.
+    public var plausible: Bool {
+        let g = gyro, a = accel
+        guard g.x.isFinite, g.y.isFinite, g.z.isFinite, a.x.isFinite, a.y.isFinite, a.z.isFinite else { return false }
+        if (g * g).sum() > Self.maxGyro * Self.maxGyro || (a * a).sum() > Self.maxAccel * Self.maxAccel { return false }
+        if g == .zero && a == .zero { return false }
+        return true
+    }
 }
 
 /// The XREAL One family's and Aura's sensor stream, TCP 169.254.2.1:52998, read only.

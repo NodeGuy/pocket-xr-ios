@@ -19,7 +19,8 @@ public final class GlassesNetLog: @unchecked Sendable {
 
     static let pattern = try! NSRegularExpression(
         pattern: "scene_mode changed|not_shown|space:\\d+ scene|Warp error|invalid scene|unsupported|unexpected metadata|"
-            + "metadata_internal|metadata_size|change glasses mode|perception_type|Switch perception|pose_error|SetPoseGuid|LSR",
+            + "metadata_internal|metadata_size|change glasses mode|perception_type|Switch perception|pose_error|SetPoseGuid|LSR|"
+            + "dp edid|GetDpCurrentEdid end|vo info resolution|low_delay_config enable|dpu0 fps|recenter costs",
         options: [.caseInsensitive])
 
     /// Whether [line] is one worth keeping.
@@ -33,6 +34,16 @@ public final class GlassesNetLog: @unchecked Sendable {
         guard let m = re.firstMatch(in: via, range: NSRange(via.startIndex..., in: via)),
               let a = Range(m.range(at: 1), in: via), let b = Range(m.range(at: 2), in: via) else { return nil }
         return (String(via[a]), String(via[b]))
+    }
+
+    /// The newest display rate the glasses' log gave (HostRenderTestPlan.displayRate), and when (host seconds).
+    private var rate: (HostRenderTestPlan.DisplayRate, Double)?
+
+    /// The newest display rate seen at or after [since] (host seconds), or nil.
+    public func displayRate(since: Double = 0) -> HostRenderTestPlan.DisplayRate? {
+        lock.lock(); defer { lock.unlock() }
+        guard let (r, at) = rate, at >= since else { return nil }
+        return r
     }
 
     private var peer = ""
@@ -78,6 +89,7 @@ public final class GlassesNetLog: @unchecked Sendable {
         }
         server = s
         peer = glasses
+        rate = nil
         bound = local
         let t = Thread { [weak self] in self?.accept(s) }
         t.name = "glasses-log"
@@ -155,7 +167,11 @@ public final class GlassesNetLog: @unchecked Sendable {
                 let kept = Self.keeps(line)
                 if (lines == 1 || kept) && allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
                 if kept {
-                    lock.lock(); let w = watcher; lock.unlock()
+                    let r = HostRenderTestPlan.displayRate(line)
+                    lock.lock()
+                    if let r { rate = (r, ProcessInfo.processInfo.systemUptime) }
+                    let w = watcher
+                    lock.unlock()
                     w?(line)
                 }
             }

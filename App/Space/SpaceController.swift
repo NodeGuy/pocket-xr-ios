@@ -64,6 +64,9 @@ final class SpaceController: ObservableObject {
     private(set) var head = Quat.identity
     /// The time (host seconds) the frame just drawn was predicted for, while the host render test draws per frame.
     private(set) var frameTarget = 0.0
+    /// The host render test's per-frame records with "the newest pose": the sample's own stamp (glasses' clock) the
+    /// frame was drawn from; 0 otherwise.
+    private(set) var frameDeviceNs: UInt64 = 0
     /// The frame just drawn followed the predicted head for the host render test's per-frame records (else it was drawn
     /// straight ahead, or otherwise, and the fixed record, no turn, goes with it).
     private(set) var headIsDrawnPerFrame = false
@@ -279,6 +282,7 @@ final class SpaceController: ObservableObject {
     func tick(now: Double, period: Double, view: SpaceView) {
         view.pinned = desktopPinned
         headIsDrawnPerFrame = false
+        frameDeviceNs = 0
         // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D, and so is host render
         // (its record is proven for one picture for both eyes).
         let stereo = !desktop && !steady && !hostRenderUsed
@@ -300,8 +304,20 @@ final class SpaceController: ObservableObject {
                 var options = TrackingOptions(tracking)
                 options.mode = .bodyAnchor
                 options.headScroll = false
-                head = Probe.shared.drawPose(now: now, framePeriod: period, options: options)
-                frameTarget = HeadPose.drawTarget(now: now, framePeriod: period, options: options)
+                // "The newest pose" (build 15): the newest sample's own orientation and stamp, unpredicted, unsmoothed and
+                // never Still-locked, so with no pose lead the record names exactly a pose the glasses were streamed.
+                // "Predicted": the frame's light, as builds 12 to 14.
+                if HostRenderTest.shared.timing.framePose == .newest, let s = HostRenderLink.shared.newestSample, s.deviceNs != 0,
+                   now - s.hostTime > -0.05, now - s.hostTime < 0.1, [s.orientation.w, s.orientation.x, s.orientation.y, s.orientation.z].allSatisfy({ $0.isFinite }) {
+                    // The same orientation the pose stream sends (recentred, as drawPose's in the room). A sample may
+                    // have come in after this frame's vsync (now), so a little negative age is allowed.
+                    head = s.orientation
+                    frameTarget = s.hostTime
+                    frameDeviceNs = s.deviceNs
+                } else {
+                    head = Probe.shared.drawPose(now: now, framePeriod: period, options: options)
+                    frameTarget = HeadPose.drawTarget(now: now, framePeriod: period, options: options)
+                }
                 headIsDrawnPerFrame = true
             } else {
                 head = .identity

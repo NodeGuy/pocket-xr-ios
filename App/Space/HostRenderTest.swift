@@ -63,6 +63,8 @@ final class HostRenderTest: ObservableObject {
     /// The glasses left host render while frame details went over the network: the full record for the rest of the run.
     private var networkLost = false
     private var networkSaid = false
+    /// The 90 Hz re-entry is under way: its own scene 1 to 0 is not the glasses leaving host render.
+    private var reentering = false
     private var backSaid = false
     /// The glasses' clock minus the host's, taken at the run's first frame info.
     private var clockOffset: Int64?
@@ -138,7 +140,9 @@ final class HostRenderTest: ObservableObject {
         AppLog.line("host render test: start: 3D side by side 3840x1080, \(Int(HostRenderTestPlan.runS)) s of host render. Sends: "
                     + "reads 10273 (3D), 10404 (Spatial Anchor), 10277 (Ultrawide), 10397 and 10400 (the glasses' picture size and "
                     + "distance), 10396/10397 where the settings read the size; sets 10274 = 1 (3D, only if not in it), 10280 = 1 then "
-                    + "empty (the glasses' log), 10281 = 1 then empty (scene mode, empty first if it may have been left on); "
+                    + "empty (the glasses' log), 10281 = 1 then empty (scene mode, empty first if it may have been left on; with "
+                    + "\"Re-enter for 90 Hz\", once more empty then 1 if host render comes up at 60 Hz); reads 10078 (the display mode, "
+                    + "read only); "
                     + "LSR (205 in device message 11000) and the head's poses (11000) on the poses' connection. Other settings "
                     + "changes are held until scene mode 0 has gone out")
         if SpaceController.shared.tracking.hostRender {
@@ -194,8 +198,9 @@ final class HostRenderTest: ObservableObject {
             }
         }
         let held = st.scene == 1 && st.percep == 100 ? "; host render held" : ""
+        let display = HostRenderTestPlan.displayHz(fps: st.fps).map { " (display \($0) Hz)" } ?? ""
         AppLog.line("host render test: glasses status: src \(size), scene \(Self.show(st.scene)), percep \(Self.show(st.percep)), "
-                    + "fps \(st.fps ?? "?")\(held)")
+                    + "fps \(st.fps ?? "?")\(display)\(held)")
     }
 
     private func wentToBackground() {
@@ -296,6 +301,7 @@ final class HostRenderTest: ObservableObject {
             return
         }
         status = L("Scene mode 1…")
+        let sceneAt = ProcessInfo.processInfo.systemUptime
         sceneAsked = true
         let scene = await GlassesControl.shared.testStep(.sceneOn(link: links), timeoutS: 20)
         sceneAnswer = scene?.result
@@ -306,6 +312,7 @@ final class HostRenderTest: ObservableObject {
         guard healthy() else { return }
         let lsr = HostRenderLink.shared.sendLateWarp()
         AppLog.line("host render test: scene mode 1 accepted; glasses mode LSR (205) \(lsr ? "sent again" : "not sent (the poses' connection is not up)") on the poses' connection")
+        guard await reenterFor90(acceptedAt: sceneAt) else { return }
 
         // 6. Hold it.
         let holdStart = ProcessInfo.processInfo.systemUptime
@@ -327,6 +334,55 @@ final class HostRenderTest: ObservableObject {
             return String(format: L("Running: %ld s left; %@"), Int(left.rounded(.up)), scene)
         })
         if held { stopWhy = "the \(Int(HostRenderTestPlan.runS)) s ended" }
+    }
+
+    /// How long after scene mode 1 the display rate is read, and how long the re-entry waits for 90 Hz after its 0.
+    private static let rateCheckS = 3.2
+    private static let reenterWaitS = 1.5
+
+    /// With PoseTiming.Options.reenterFor90: reads the display rate the glasses gave since scene mode 1 went out
+    /// ([acceptedAt]); at 60 Hz, scene mode 0 and 1 again once (SettingsControl.TestStep.sceneReenter), then LSR again,
+    /// and the rate read once more. False if the test is to stop.
+    private func reenterFor90(acceptedAt: Double) async -> Bool {
+        guard timing.reenterFor90 else { return true }
+        guard await watch(Self.rateCheckS, { _ in L("Reading the glasses' display rate…") }) else { return false }
+        let rate = GlassesNetLog.shared.displayRate(since: acceptedAt)
+        guard let r = rate, r.perception == 100 else {
+            AppLog.line("host render test: the glasses' log gave no display rate under host render since scene mode 1"
+                        + "\(rate.map { " (newest: \($0))" } ?? ""); no re-entry")
+            return true
+        }
+        if r.hz >= 90 {
+            AppLog.line("host render test: host render entered with the display at \(r); no re-entry needed")
+            return true
+        }
+        AppLog.line("host render test: host render entered with the display at \(r); scene mode 0 and 1 again for 90 Hz")
+        status = L("Re-entering host render for 90 Hz…")
+        // Taken before the step: the glasses log the new rate within milliseconds of the 1.
+        let at = ProcessInfo.processInfo.systemUptime
+        reentering = true
+        defer { reentering = false }
+        let again = await GlassesControl.shared.testStep(.sceneReenter(link: links, waitS: Self.reenterWaitS), timeoutS: 20)
+        guard let again else {
+            stopWhy = stopWhy ?? "the re-entry for 90 Hz got no answer from the settings thread"
+            return false
+        }
+        if !again.ok {
+            if again.sceneHeld == true {
+                // Scene mode 1 still (or again) taken: host render goes on at whatever rate it has; the run goes on.
+                AppLog.line("host render test: re-entry not done (result \(Self.show(again.result))); host render still on, the run goes on at 60 Hz")
+                return true
+            }
+            stopWhy = stopWhy ?? "the re-entry for 90 Hz did not get scene mode 1 back (result \(Self.show(again.result)))"
+            return false
+        }
+        let lsr = HostRenderLink.shared.sendLateWarp()
+        AppLog.line("host render test: re-entered; LSR (205) \(lsr ? "sent again" : "not sent")")
+        guard await watch(Self.rateCheckS, { _ in L("Reading the glasses' display rate…") }) else { return false }
+        let after = GlassesNetLog.shared.displayRate(since: at)
+        let held = after.map { $0.perception == 100 ? $0.description : "\($0) (not under host render)" }
+        AppLog.line("host render test: after the re-entry the display reads \(held ?? "nothing new")")
+        return true
     }
 
     /// Waits up to [screenWaitS] for the glasses' screen as 3840x1080.
@@ -487,7 +543,7 @@ final class HostRenderTest: ObservableObject {
         guard recordsDrawn, layers.count == 2 else { return }
         // Over the network only once host render holds: the glasses are known to enter it from the full record, not
         // yet from the small one.
-        if shown == .network, !seen.holdingNow, !networkLost {
+        if shown == .network, !seen.holdingNow, !networkLost, !reentering {
             networkLost = true
             AppLog.line("host render test: the glasses left host render with frame details over the network (the small record "
                         + "or frame info not taken); the full record for the rest of this run")
@@ -507,7 +563,10 @@ final class HostRenderTest: ObservableObject {
             return
         }
         let s = HostRenderLink.shared.newestSample
-        let poseNs = HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s?.hostTime ?? .nan, sampleDeviceNs: s?.deviceNs ?? 0)
+        // "The newest pose": the very sample the frame was drawn from, its own stamp; else the predicted time mapped.
+        let drawnNs = SpaceController.shared.frameDeviceNs
+        let poseNs = drawnNs != 0 ? drawnNs
+            : HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s?.hostTime ?? .nan, sampleDeviceNs: s?.deviceNs ?? 0)
         let frame = nextFrame()
         let record = HostRenderTestPlan.frameRecord(head: head, poseNs: poseNs, frame: frame)
         guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
@@ -520,7 +579,7 @@ final class HostRenderTest: ObservableObject {
         for l in layers { l.contents = image }
         if shown != .frame {
             let ahead = s.map { String(format: "%.1f", (target - $0.hostTime) * 1000) } ?? "?"
-            AppLog.line("host render test: frames drawn per frame from the predicted head, the full record in the picture; frame "
+            AppLog.line("host render test: frames drawn per frame (\(drawnNs != 0 ? "the newest pose" : "the predicted head")), the full record in the picture; frame "
                         + "\(frame)'s record \(record.count) bytes, pose time \(poseNs) ns on the glasses' clock "
                         + "(\(ahead) ms past the newest sample)")
         }

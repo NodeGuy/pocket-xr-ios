@@ -38,6 +38,25 @@ public enum PoseTiming {
         }
     }
 
+    /// The time a per-frame record (Options.perFrame) is drawn for and names.
+    public enum FramePose: Int, CaseIterable, Sendable, CustomStringConvertible {
+        /// The newest sensor sample's time and orientation, unpredicted: a pose the glasses were streamed (build 15).
+        case newest
+        /// The head predicted to the frame's light, as builds 12 to 14: a time no pose was streamed for yet.
+        case predicted
+
+        public var description: String {
+            switch self {
+            case .newest: return "the newest pose"
+            case .predicted: return "predicted"
+            }
+        }
+    }
+
+    /// The most a pose lead turns a pose forward, degrees: past this a fast or glitched turn rate would throw the pose
+    /// out by more than the glasses' warp can take cleanly (seen as the whole scene jumping).
+    public static let maxLeadDeg = 8.0
+
     /// The field the gyro bias goes in (INFERRED, XREAL's SDK).
     public static let biasField = 9
 
@@ -62,9 +81,15 @@ public enum PoseTiming {
         /// The frame's details sent over the network (frame info, render message 102) each frame, with only a small
         /// record (the frame number) in the picture; else the full record in the picture.
         public var frameInfo = false
+        /// Drawn per frame: the time each frame is drawn for and its record names (FramePose).
+        public var framePose = FramePose.newest
+        /// The host render test only: when the glasses enter host render with their display at 60 Hz, scene mode 0 and 1
+        /// again once, after they have gone back to 90 Hz, so host render holds at 90 (as after a drop and recovery).
+        public var reenterFor90 = true
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
-                    rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false) {
+                    rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
+                    framePose: FramePose = .newest, reenterFor90: Bool = true) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -73,6 +98,8 @@ public enum PoseTiming {
             self.fadeTinyTurns = fadeTinyTurns
             self.perFrame = perFrame
             self.frameInfo = frameInfo
+            self.framePose = framePose
+            self.reenterFor90 = reenterFor90
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -89,8 +116,8 @@ public enum PoseTiming {
         public var description: String {
             "lead \(leadMs) ms, rate \(rateWindowMs > 0 ? "fitted over \(rateWindowMs) ms" : "the sample's gyro")"
                 + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
-                + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame" : "fixed"), "
-                + "details \(frameInfo ? "over the network" : "in the picture")"
+                + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame (\(framePose))" : "fixed"), "
+                + "details \(frameInfo ? "over the network" : "in the picture"), re-enter for 90 Hz \(reenterFor90 ? "on" : "off")"
         }
     }
 
@@ -104,6 +131,17 @@ public enum PoseTiming {
         if angle < 1e-12 { return q }
         let k = sin(angle / 2) / angle
         return (q * Quat(cos(angle / 2), w.x * k, w.y * k, w.z * k)).normalized
+    }
+
+    /// [rate] scaled down so that turning [seconds] forward at it turns no more than maxLeadDeg; a non-finite rate
+    /// gives none.
+    public static func capped(_ rate: SIMD3<Double>, seconds: Double) -> SIMD3<Double> {
+        let m = (rate * rate).sum().squareRoot()
+        guard m.isFinite else { return SIMD3(0, 0, 0) }
+        let angle = m * abs(seconds)
+        let cap = maxLeadDeg * .pi / 180
+        guard angle > cap, angle.isFinite else { return rate }
+        return rate * (cap / angle)
     }
 
     /// A Vector3f {1 x, 2 y, 3 z} (zeros left out, as proto3).
@@ -162,7 +200,7 @@ public enum PoseTiming {
         guard s.deviceNs != 0 else { return nil }
         let stamp = stamper.stamp(s.deviceNs &+ leadNs, device: s.deviceNs)
         let ahead = Double(Int64(bitPattern: stamp &- s.deviceNs)) / 1e9
-        let q = predict(s.orientation, rate: leadRate ?? s.rate, seconds: ahead)
+        let q = predict(s.orientation, rate: capped(leadRate ?? s.rate, seconds: ahead), seconds: ahead)
         return HostRender.poseFrame(q, deviceNs: stamp, extras: extras(options, q: q, rate: s.rate, bias: s.bias))
     }
 
