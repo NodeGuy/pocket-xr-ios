@@ -261,7 +261,7 @@ not have warped these frames. What the SDK sent:
   (the pose stream's), warp mode 2, buffer mode 1: field 8 (pose time) = glasses' now + 75.5 ms (the SDK's 75 ms
   predict time); field 10 (data device time) and field 12 = glasses' now; field 9 = field 8 on the other clock.
   Each of the two eye entries holds the eye's render pose (position, rotation), its field of view as tangents
-  (left, right, top, bottom: -0.4067, 0.4040, 0.2255, -0.2344, i.e. about 25.9 deg tall), and {3: -1.4}, {3: 1}.
+  (left, right, top, bottom: -0.4067, 0.4040, 0.2255, -0.2344, i.e. 25.9 deg tall including the 1.05 overfill), and {3: -1.4}, {3: 1}.
 - **HMD info (render message 203), once:** eye poses relative to the head (x -0.032 / +0.032 m, i.e. 64 mm) and the
   unenlarged eye field of view (-0.387, 0.385, 0.215, -0.223); frame info's is exactly 1.05 times that (the
   sample's overfill factor). Render message 200 (close encrypt) once. **No 205 (LSR mode) and no 10281 (scene
@@ -269,6 +269,15 @@ not have warped these frames. What the SDK sent:
 - **Commands:** 10015 (factory calibration) and reads 10240, 10229, 10016, 10013, 10333, 10334 (display mode
   tables), 10265; then 10078 (read, 29), **10079 = 5** (set display mode; Pocket XR never sends it), 10080 (read:
   3840x1080 at 59 Hz), 10017 (read: 60, 617). Two perception handshake messages each way (definition 16, type 7).
+
+- **Why the cube missed the glasses (Player.log):** `MoveWindowToScreen screen not found`, so the window went
+  full screen on the Mac's own display. Workaround: drag HelloMR's window onto the glasses' screen before pressing
+  Enter XR Experience.
+- **Field of view from the glasses' calibration (Player.log):** left eye fx 2486.9, fy 2465.8, cx 963.4,
+  cy 589.0 on the 1920x1200 panel (right: fy 2465.9, cy 600.4). In 3D side by side the SDK takes rows 60-1140
+  (cy becomes 529.0), so the eye is atan(529/2465.8) + atan(551/2465.8) = 12.1 + 12.6 = **24.7 deg tall**,
+  matching HMD info's unenlarged tangents. The full 1200 rows give 27.4 deg. Pocket XR's fixed 25.8 deg is about
+  4-6% off in both modes; computing it from factory calibration (10015), as the SDK does, would fix that.
 
 So the SDK's method is: draw 75 ms ahead, say in frame info which pose each frame was drawn for, stream raw poses
 at 50 Hz. Whether that looks better than Pocket XR's on fast turns needs the cube on the glasses.
