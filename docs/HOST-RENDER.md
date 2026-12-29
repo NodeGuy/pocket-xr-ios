@@ -179,11 +179,17 @@ Use the same SDK version we read statically, 3.1.2 (a 3.1.9 preview exists; try 
    - On an Apple-silicon Mac, if opening a project sticks at "Initialize Package Manager" and Editor.log ends with
      `task not launched`, the editor's Package Manager helper is an Intel program and Rosetta is missing:
      `softwareupdate --install-rosetta --agree-to-license`, then reopen. (Unity 2022.3's helper is Intel-only.)
-3. New project, template **Universal 3D** (Unity 6's default; 3D (Built-In Render Pipeline) also works), any name.
+3. New project, template **3D (Built-In Render Pipeline)**, any name. Not Universal 3D: the experimental package's
+   URP render feature overrides `ScriptableRenderPass.Execute`, which Unity 6000.7's URP 17.7 no longer has, so a
+   URP project fails to compile (CS0115 in XREALEmbeddingRenderFeature.cs). Built-In skips that file.
 4. Download XREAL's two packages and keep them where they are (Unity refers to them by path):
    - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.tar.gz
    - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.experimental.tar.gz
-5. Window, Package Management, Package Manager, **+**, Install package from tarball: `com.xreal.xr.tar.gz` first,
+5. If Safari saved the downloads as `.tar` (it unpacks "safe" files), recompress them: `gzip -k com.xreal.xr.tar
+   com.xreal.xr.experimental.tar`. Newer Unity 6 versions refuse unsigned packages ("This package is missing a
+   signature"); allow unsigned packages in the Package Manager settings, or extract each tarball's `package` folder
+   into the project's `Packages/` as `com.xreal.xr` and `com.xreal.xr.experimental`.
+   Then Window, Package Management, Package Manager, **+**, Install package from tarball: `com.xreal.xr.tar.gz` first,
    then `com.xreal.xr.experimental.tar.gz`.
 6. **+**, Install package from git URL: `https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask`.
    The SDK's desktop code only compiles with UniTask installed.
