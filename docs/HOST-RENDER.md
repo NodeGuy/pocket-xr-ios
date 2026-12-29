@@ -147,6 +147,88 @@ mode, not the record type.
 - Keep the pose stream steady and its stamps exact, so the pose used for each block has a predictable age.
 - The glasses' `pose_timestamp_offset_ns` setting (default 0) shifts their time reference; we found no command for it.
 
+## Watching XREAL's own SDK on a Mac (planned)
+
+To learn how XREAL's SDK predicts, record what an SDK app sends the glasses and decode it. On a Mac the SDK talks to
+the glasses exactly as we do: its desktop session connects to 169.254.2.1 port 52999, and on macOS it always draws
+straight to the glasses' panels ("direct present", the host render path). One recording shows:
+
+- whether its streamed poses are stamped ahead of the glasses' sensor clock (predicted) or not, and by how much;
+- whether their orientations are turned to match those stamps;
+- whether it sends steadily or in bursts;
+- which pose fields it fills (angular velocity's field number, measured against the gyro);
+- its frame info messages, including the fields we couldn't decode statically;
+- the exact command sequence it uses to start and stop.
+
+Use the same SDK version we read statically, 3.1.2 (a 3.1.9 preview exists; try it later if needed).
+
+### Set up (MacBook)
+
+1. Homebrew, then Unity Hub:
+
+   ```bash
+   /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"
+   ```
+
+   ```bash
+   brew install --cask unity-hub
+   ```
+
+2. In Unity Hub: sign in (Unity Personal is free), then Installs, Install Editor, **2022.3 LTS** (2021.3 LTS also
+   works; the SDK needs 2021.3 or newer). No extra modules: the Mac editor builds Mac apps as it comes.
+3. New project, template **3D (Built-In Render Pipeline)**, any name.
+4. Download XREAL's two packages and keep them where they are (Unity refers to them by path):
+   - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.tar.gz
+   - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.experimental.tar.gz
+5. Window, Package Manager, **+**, Add package from tarball: `com.xreal.xr.tar.gz` first, then
+   `com.xreal.xr.experimental.tar.gz`.
+6. **+**, Add package from git URL: `https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask`.
+   The SDK's desktop code only compiles with UniTask installed.
+7. In Package Manager, select XREAL XR Plugin Experimental, Samples, **Standalone**, Import. Open the scene
+   `Assets/Samples/.../Standalone/HelloMR/HelloMR.unity`.
+8. Edit, Project Settings, XR Plug-in Management, the desktop (monitor) tab: tick **XREAL**. Accept the fixes
+   Project Validation offers.
+9. File, Build Settings: platform Windows, Mac, Linux; target macOS; Add Open Scenes; Build. This makes
+   `HelloMR.app`.
+
+### Record
+
+1. Plug in the glasses and wait for their picture. Find their interface (the one with a 169.254.2.x address; there
+   may also be a 169.254.1.x one):
+
+   ```bash
+   ifconfig | grep -B6 "inet 169.254.2"
+   ```
+
+2. Start recording **before** opening the app (replace `en5` with the interface found):
+
+   ```bash
+   sudo tcpdump -i en5 -w ~/Desktop/xreal-sdk.pcap port 52998 or port 52999
+   ```
+
+3. Open `HelloMR.app` (first time: right-click, Open, as it is unsigned; allow network access if asked). If its window
+   has a button to switch to XR, press it.
+4. With the cube in view: hold still 5 s, turn left and right slowly then quickly for 20 s, up and down for 10 s.
+   Note by eye whether the cube stays solid on fast turns, compared with Pocket XR's host render test.
+5. Quit the app, then stop tcpdump with Ctrl-C. Send `xreal-sdk.pcap`.
+
+### Decode
+
+```bash
+python3 scripts/xreal-capture.py ~/Desktop/xreal-sdk.pcap --csv ~/Desktop/xreal-sdk-poses.csv
+```
+
+`scripts/xreal-capture.py` uses only Python's standard library (macOS's own Python runs it) and never talks to the
+glasses. The lines that matter:
+
+- "How far ahead the poses' timestamps run": about 0 (or a little below) against the newest sensor sample means raw
+  poses like ours; a steady positive value is the SDK's prediction lead.
+- "Orientation vs its stamp": 0 ms means each orientation was turned to its stamp (a real prediction); minus the lead
+  means only the stamp was moved.
+- "Vector fields against the gyro": a correlation near 1 marks the angular velocity field.
+- "Frame info (102)": each field's values, and time-like fields measured against the glasses' clock.
+- The command list: what the SDK sends to start and stop, in order.
+
 ## Rules kept
 
 - No guessed commands: only ids seen in XREAL's own apps or SDK; `ControlWire.forbidden` (10079, 10325 to 10328)
