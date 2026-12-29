@@ -1,7 +1,25 @@
 # Host render: where it stands (29 Dec 2026)
 
-Notes for picking the host render work back up: what works, what we learnt, and the build 11 test that is still to
-run. Glasses: XREAL 1S. Phone: iPhone 15 Pro Max, iOS 27.2.1.
+Notes for picking the host render work back up: what works, what we learnt, and the tests still to run. Glasses:
+XREAL 1S (firmware 15.1.03.714, pilot 2.1.0). Phone: iPhone 15 Pro Max, iOS 27.2.1. Mac: Apple-silicon MacBook Pro.
+
+How we know each thing is marked: **measured** (seen on the wire, in the glasses' or SDK's logs, or on the glasses),
+**read** (static reading of XREAL's SDK or the glasses' compositor, pose and frame path only), or **inferred**.
+
+## Summary
+
+- **Host render works on the 1S from an iPhone** (measured): scene mode 1, a record in each frame's top two pixel
+  rows, and head poses streamed to the glasses' remote tracker. 2D and 3D side by side both hold; the glasses' screen
+  must be set to 154" at 4 m.
+- **What is left is jitter proportional to head speed** (measured). The glasses' compositor applies each streamed
+  pose as it is, with no extrapolation (read), so the phone must predict its poses to the moment of display.
+  Build 11's pose lead tests that.
+- **XREAL's SDK does not predict its streamed poses** (measured, Mac, SDK 3.1.2): it sends them raw at only 50 Hz.
+  It draws each frame for a pose 75 ms ahead and sends a frame info message naming that pose.
+- **The glasses' true field of view comes from their factory calibration** (measured, SDK log): 24.7 deg tall in 3D
+  side by side, 27.4 deg for the full 1200-row picture. Pocket XR's fixed 25.8 deg is 4-6% off.
+- **Open:** whether the glasses fill the gaps between poses themselves (which 50 Hz would suggest, and which our
+  reading of the compositor says they don't). A 50 Hz option in Pocket XR's test would settle it.
 
 ## What host render is
 
@@ -34,7 +52,9 @@ Code: `Sources/PocketXRCore/HostRender.swift` (record and pose messages), `HostR
 ## What is left: jitter that scales with head speed
 
 In both axes, proportional to how fast the head turns, none at all when turning slowly. The field of view matches
-(the quad the glasses report fits the record's tangents), so it is not a size or FOV error.
+(the quad the glasses report fits the record's tangents), so it is not a size or FOV error. (The 4-6% field of view
+error found later would make content swim in proportion to how far the head turns, even slowly, which is not what is
+seen.)
 
 What we found:
 
@@ -48,7 +68,8 @@ What we found:
   frame, so the right lead is probably 25 to 40 ms.
 - **The glasses have a `pose_timestamp_offset_ns` setting** (default 0). We could not find where it is applied, so
   we lead on the phone instead.
-- **XREAL's SDK does not use this path:** it uses scene mode 0 with the glasses' own tracker (see below).
+- **XREAL's SDK uses the same remote-tracker path** (read, then measured on a Mac): see "Scene mode 0" and "XREAL's
+  SDK compared with Pocket XR" below.
 
 ## Build 11: the pose timing test (not yet run)
 
@@ -111,8 +132,8 @@ path only), that path does not exist:
   poses. So the warp is always from the frame's pose to the latest pose the phone sent, never to the glasses' own
   tracker.
 - **A frame whose record fails to decode drops the glasses to scene 0** (and possibly back to their normal mode).
-- **The SDK's "scene mode 0" call is only a reset** sent once at start. It never sends scene mode 1; the records do
-  that. The SDK does what we do: draws from a pose predicted 75 ms ahead (One-series glasses) and lets the glasses
+- **The SDK's "scene mode 0" call is only a reset** at session start (read). It never sends scene mode 1; the
+  records do that. On the Mac it sent no scene-mode command at all (measured). The SDK does what we do: draws from a pose predicted 75 ms ahead (One-series glasses) and lets the glasses
   warp against poses streamed from the phone, with head tracking done on the phone. No stream of the glasses' own
   tracker pose to the phone was found.
 
@@ -134,9 +155,13 @@ drawn in the picture:
 - It must arrive **before** its frame: the glasses look it up by frame number and reject the frame (dropping to scene
   0) if it is missing, or if the buffer mode and number of per-eye entries do not match.
 
-Not worth switching: no latency benefit, a new way to fail (late metadata means flicker between modes), and fields
-9, 12 and 13 would be guesses. Our full in-picture record has none of these problems. Settling the unknowns would
-take decompiling the SDK's metadata builder or one packet capture of an XREAL SDK app.
+Not worth switching: no latency benefit, and a new way to fail (late metadata means flicker between modes). Our
+full in-picture record has none of these problems.
+
+The Mac recordings (below) confirmed the envelope: frame info is render message 102 inside device message 11000,
+category 32, one per frame. Measured: field 8 = pose time (glasses' clock now + 75.5 ms); field 9 = the same time on
+the host's clock; field 10 and field 12 = the newest sensor time (glasses' now); field 13 still unidentified; field 11
+= two eye entries, each with the eye's render pose, its field of view as tangents, and two small constant messages.
 
 Whether the glasses' menu works with the simple record is unknown; probably not, since the menu follows the scene
 mode, not the record type.
@@ -147,7 +172,7 @@ mode, not the record type.
 - Keep the pose stream steady and its stamps exact, so the pose used for each block has a predictable age.
 - The glasses' `pose_timestamp_offset_ns` setting (default 0) shifts their time reference; we found no command for it.
 
-## Watching XREAL's own SDK on a Mac (planned)
+## Watching XREAL's own SDK on a Mac (done twice)
 
 To learn how XREAL's SDK predicts, record what an SDK app sends the glasses and decode it. On a Mac the SDK talks to
 the glasses exactly as we do: its desktop session connects to 169.254.2.1 port 52999, and on macOS it always draws
@@ -224,8 +249,9 @@ Use the same SDK version we read statically, 3.1.2 (a 3.1.9 preview exists; try 
    sudo tcpdump -i en5 -w ~/Desktop/xreal-sdk.pcap port 52998 or port 52999
    ```
 
-3. Open `HelloMR.app` (first time: right-click, Open, as it is unsigned; allow network access if asked). If its window
-   has a button to switch to XR, press it.
+3. Open `HelloMR.app` (allow local network access if asked). **Drag its window onto the glasses' screen**, then
+   press Enter XR Experience (it switches the glasses to 3840x1080 side by side and goes full screen; on its own it
+   fails to find the 1S's screen and goes full screen on the Mac).
 4. With the cube in view: hold still 5 s, turn left and right slowly then quickly for 20 s, up and down for 10 s.
    Note by eye whether the cube stays solid on fast turns, compared with Pocket XR's host render test.
 5. Quit the app, then stop tcpdump with Ctrl-C. Send `xreal-sdk.pcap`.
@@ -247,7 +273,7 @@ glasses. The lines that matter:
 - "Frame info (102)": each field's values, and time-like fields measured against the glasses' clock.
 - The command list: what the SDK sends to start and stop, in order.
 
-### First recording (2026-12-29): HelloMR on XREAL One-series glasses, SDK 3.1.2, Unity 6000.0
+### The recordings (2026-12-29): HelloMR on the XREAL 1S, SDK 3.1.2, Unity 6000.0
 
 HelloMR entered XR but its window did not move to the glasses (they showed the empty desktop), so the glasses may
 not have warped these frames. What the SDK sent:
@@ -288,7 +314,34 @@ not have warped these frames. What the SDK sent:
   the 1S's screen).
 
 So the SDK's method is: draw 75 ms ahead, say in frame info which pose each frame was drawn for, stream raw poses
-at 50 Hz. Whether that looks better than Pocket XR's on fast turns needs the cube on the glasses.
+at 50 Hz. Neither recording got the cube onto the 1S, so how it looks there is unknown.
+
+## XREAL's SDK compared with Pocket XR
+
+| | XREAL's SDK (Mac, measured) | Pocket XR host render (builds 10, 11) |
+|---|---|---|
+| Entering host render | No command: no scene mode, no LSR mode message (205) | Scene mode 1 (10281 = 1), then LSR mode (205) |
+| Pose stream | 50 Hz, raw | About 1 kHz, raw (build 11: optional lead of 0-40 ms) |
+| Pose GUID | New every run | One fixed GUID |
+| Frames drawn for | Now + 75 ms | Now + 1.5 frames (about 25 ms) plus the measured delay |
+| Naming each frame's pose | Frame info message (102) per frame, over the network | Record in the frame's top two pixel rows |
+| Field of view | From factory calibration, enlarged 1.05 (overfill) | Fixed 25.8 deg |
+| Display mode | Sets it (10079) | Never sends 10079; uses the 3D toggle (10274) |
+
+**What decides the error on fast turns** (inferred, from the compositor reading): at each block's scanout the glasses
+warp the frame from the pose it was drawn for to the newest streamed pose. So the picture is as current as that pose,
+and how far ahead the frame was drawn sets only how large the warp correction is. The SDK's newest pose can be up to
+20 ms older than ours (50 Hz against about 1 kHz), and neither stream is aimed at the moment of display. If that
+reading holds, the SDK's method should look worse than Pocket XR's on fast turns, and the fix for both is a stream
+predicted to scanout (build 11's lead).
+
+**Why the SDK might get away with 50 Hz** (open): either the glasses fill the gaps (interpolating between poses or
+using their own gyro), contrary to our reading, or XREAL accepted the lag. Test: send Pocket XR's poses at 50 Hz. Just
+as smooth as 1 kHz means the glasses fill the gaps and the jitter's cause lies elsewhere; visible stepping on turns
+confirms the model and the lead.
+
+**Worth taking from the SDK regardless:** the field of view from factory calibration (10015), and drawing about 5%
+beyond the visible edges so the warp doesn't pull blank borders into view.
 
 ## Rules kept
 
