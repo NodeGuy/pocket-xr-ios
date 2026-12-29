@@ -109,3 +109,104 @@ func hostRenderChecks() {
     }
     check(ControlWire.forbidden == [10079, 10325, 10326, 10327, 10328], "the forbidden ids are unchanged")
 }
+
+/// The host render test's pose timing (PoseTiming): each velocity field option's bytes (expected values from a Python
+/// copy of xreal-spatial-desk's pose encoder, whose baseline is HostRenderTests' desk bytes), rising stamps as the lead
+/// changes live, and the orientation turned forward by rate times lead.
+func poseTimingChecks() {
+    func hex(_ b: [UInt8]) -> String { b.map { String(format: "%02x", $0) }.joined() }
+    let q = Quat(0.8125, 0.25, -0.5, 0.125) // exact in a float
+    let rate = SIMD3<Double>(0.5, -0.25, 1.0)
+    let bias = SIMD3<Double>(0.0625, -0.125, 0.03125)
+    let ns: UInt64 = 987_654_321_012
+    let sample = HeadSample(orientation: q, rate: rate, hostTime: 1, recentres: 0, deviceNs: ns, bias: bias)
+    func frame(_ s: HeadSample, _ o: PoseTiming.Options, lead: UInt64 = 0) -> String {
+        var st = PoseTiming.Stamper()
+        return PoseTiming.pose(s, leadNs: lead, options: o, stamper: &st).map(hex) ?? "nil"
+    }
+    let head = "2af8000000"
+    let tail = "6e725f70657263657074696f6e5f686561645f747261636b696e675f72656d6f74650a0c0881808080b0aa91a2581001180122"
+    let pose = "0a180a0012140d0000803e15000000bf1d0000003e250000503f10f4e6a3a6df1c"
+    let zeros = "10000000000000000000000000000000220000000000000000000000"
+
+    // The baseline is exactly what the stream has always sent (HostRenderTests' desk bytes).
+    check(frame(sample, .baseline) == hex(HostRender.poseFrame(q, deviceNs: ns)), "the baseline pose is the old pose, byte for byte")
+    check(frame(sample, .baseline) == head + "75" + zeros + "33000000" + tail + "21" + pose, "the baseline pose bytes")
+    // Field 7 or 6, head frame: the rate as it is, a Vector3f {1 x, 2 y, 3 z}.
+    check(frame(sample, PoseTiming.Options(velocity: .field7Head)) == head + "86" + zeros + "44000000" + tail + "32" + pose
+          + "3a0f0d0000003f15000080be1d0000803f", "field 7, head frame")
+    check(frame(sample, PoseTiming.Options(velocity: .field6Head)) == head + "86" + zeros + "44000000" + tail + "32" + pose
+          + "320f0d0000003f15000080be1d0000803f", "field 6, head frame")
+    // The bias in field 9, after the velocity.
+    check(frame(sample, PoseTiming.Options(velocity: .field7Head, bias: true)) == head + "97" + zeros + "55000000" + tail + "43" + pose
+          + "3a0f0d0000003f15000080be1d0000803f4a0f0d0000803d15000000be1d0000003d", "field 7 then the bias in field 9")
+    check(frame(sample, PoseTiming.Options(bias: true)) == head + "86" + zeros + "44000000" + tail + "32" + pose
+          + "4a0f0d0000803d15000000be1d0000003d", "the bias alone in field 9")
+    // World frame: the rate turned by the pose. A half turn about up takes (x, y, z) to (-x, y, -z), exactly.
+    let half = HeadSample(orientation: Quat(0, 0, 1, 0), rate: rate, hostTime: 1, recentres: 0, deviceNs: ns)
+    let halfPose = "0a090a001205150000803f10f4e6a3a6df1c"
+    check(frame(half, PoseTiming.Options(velocity: .field7World)) == head + "77" + zeros + "35000000" + tail + "23" + halfPose
+          + "3a0f0d000000bf15000080be1d000080bf", "field 7, world frame: the rate turned by the pose")
+    check(frame(half, PoseTiming.Options(velocity: .field6World)) == head + "77" + zeros + "35000000" + tail + "23" + halfPose
+          + "320f0d000000bf15000080be1d000080bf", "field 6, world frame")
+    check(frame(half, PoseTiming.Options(velocity: .field7Head)) != frame(half, PoseTiming.Options(velocity: .field7World)),
+          "head and world frames differ for a turned head")
+    check(PoseTiming.Velocity.off.field == nil && PoseTiming.Velocity.field7World.field == 7 && PoseTiming.Velocity.field6Head.field == 6,
+          "the velocity options' fields")
+
+    // Rising stamps, the lead lowered live from 20 ms to 0: never a stamp at or before the last.
+    var st = PoseTiming.Stamper()
+    var last: UInt64 = 0
+    var rising = true
+    for k in 0..<60 {
+        let lead: UInt64 = k < 30 ? 20_000_000 : 0
+        let device = 1_000_000_000 + UInt64(k) * 1_000_000
+        let s = st.stamp(device + lead, device: device)
+        if s <= last { rising = false }
+        last = s
+    }
+    check(rising, "stamps keep rising when the lead is lowered")
+    check(last == 1_000_000_000 + 59 * 1_000_000, "and catch up with the samples' own once past the old lead")
+    var reset = PoseTiming.Stamper()
+    _ = reset.stamp(50_000_000_000, device: 50_000_000_000)
+    check(reset.stamp(1_000_000, device: 1_000_000) == 1_000_000, "the glasses' clock starting again is taken as it is")
+    var plain = PoseTiming.Stamper()
+    check([10, 11, 12].map { plain.stamp($0, device: $0) } == [10, 11, 12], "rising stamps pass unchanged (the baseline)")
+    // A duplicate or backward sample from the glasses passes through as it is (as the plain stream always sent it),
+    // never pushed past the last stamp and so never turned forward; the next real sample carries on as before.
+    var glitch = PoseTiming.Stamper()
+    check([100, 105, 105, 103, 106].map { glitch.stamp($0, device: $0) } == [100, 105, 105, 103, 106],
+          "a duplicate or backward stamp passes through unchanged")
+    check(glitch.last == 106 && glitch.sent == 106, "and the stamps after it carry on from the newest")
+    var ledGlitch = PoseTiming.Stamper()
+    _ = ledGlitch.stamp(1_000_000_000 + 20_000_000, device: 1_000_000_000)
+    check(ledGlitch.stamp(999_000_000 + 20_000_000, device: 999_000_000) == 1_019_000_000,
+          "a backward sample with a lead keeps just its lead, not the gap to the last stamp")
+    var dup = PoseTiming.Stamper()
+    _ = PoseTiming.pose(sample, leadNs: 0, options: .baseline, stamper: &dup)
+    check(PoseTiming.pose(sample, leadNs: 0, options: .baseline, stamper: &dup).map(hex) == hex(HostRender.poseFrame(q, deviceNs: ns)),
+          "a duplicate sample in the baseline is sent exactly as before, its own stamp and no turn")
+
+    // The orientation turned forward by rate x lead, in the head's own axes (the fusion's q * exp(w t / 2)).
+    let turned = PoseTiming.predict(.identity, rate: SIMD3(0, 1, 0), seconds: 0.02)
+    let want = Quat.aboutY(0.02)
+    check(near(turned.w, want.w, 1e-12) && near(turned.y, want.y, 1e-12) && near(turned.x, 0, 1e-12), "1 rad/s for 20 ms is 0.02 rad")
+    let body = PoseTiming.predict(q.normalized, rate: SIMD3(0, 2, 0), seconds: 0.01)
+    let bodyWant = (q.normalized * Quat.aboutY(0.02)).normalized
+    check(near(body.w, bodyWant.w, 1e-12) && near(body.x, bodyWant.x, 1e-12) && near(body.y, bodyWant.y, 1e-12)
+          && near(body.z, bodyWant.z, 1e-12), "the turn is about the head's own axes")
+    check(PoseTiming.predict(q, rate: rate, seconds: 0) == q, "no lead, no turn")
+    // A pose with a 20 ms lead: stamped 20 ms on, the orientation turned by what the stamp gives.
+    let led = frame(sample, PoseTiming.Options(leadMs: 20), lead: 20_000_000)
+    check(led == hex(HostRender.poseFrame(PoseTiming.predict(q, rate: rate, seconds: 0.02), deviceNs: ns + 20_000_000)),
+          "a led pose is stamped and turned to the same moment")
+
+    // The timing statistics: sample ages, the longest gap, the most in 100 ms.
+    var stats = PoseTiming.Stats()
+    for k in 0..<10 { stats.add(time: 10.0 + Double(k) * 0.001, sampleTime: 10.0 + Double(k) * 0.001 - 0.004) }
+    stats.add(time: 10.05, sampleTime: 10.03)
+    check(stats.sends == 11 && near(stats.ageQuantile(0.5) ?? 0, 0.004, 1e-9) && near(stats.ageQuantile(1) ?? 0, 0.02, 1e-9),
+          "sample ages: median 4 ms, the oldest 20 ms")
+    check(near(stats.maxGap, 0.041, 1e-9) && stats.maxPer100ms == 11, "longest gap 41 ms; 11 in one 100 ms")
+    check(PoseTiming.Stats().ageQuantile(0.5) == nil, "no sends, no ages")
+}

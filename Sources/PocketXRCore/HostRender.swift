@@ -87,9 +87,12 @@ public enum HostRender {
     /// One head pose for the glasses' remote tracker: head -> world [q] (x right, y up, z back, the Space's own frame:
     /// the same as the records'), taken at [deviceNs] on the glasses' IMU clock (the sample's own stamp).
     /// PerceptionMsg {1 GUID {1, 2 definition}, 3 definition, 4 DevicePose {1 Transform, 2 time}}; type 0, a pose.
-    public static func poseFrame(_ q: Quat, deviceNs: UInt64) -> [UInt8] {
+    /// [extras]: further DevicePose fields (field number, message body) after the time, in field order (the host render
+    /// test's PoseTiming: a Vector3f angular velocity in 6 or 7, the gyro bias in 9); none by default.
+    public static func poseFrame(_ q: Quat, deviceNs: UInt64, extras: [(Int, [UInt8])] = []) -> [UInt8] {
         let guid = pbVarint(1, guidHigh) + pbVarint(2, definition3DoF)
-        let pose = ControlWire.pbMessage(1, transform(q)) + pbVarint(2, deviceNs)
+        var pose = ControlWire.pbMessage(1, transform(q)) + pbVarint(2, deviceNs)
+        for (field, body) in extras { pose += ControlWire.pbMessage(field, body) }
         let msg = ControlWire.pbMessage(1, guid) + pbVarint(3, definition3DoF) + ControlWire.pbMessage(4, pose)
         return device(category: perception, description: remote, message: msg)
     }

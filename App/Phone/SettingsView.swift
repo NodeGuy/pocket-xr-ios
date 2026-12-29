@@ -123,6 +123,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 4)
                 }
+                hostRenderTimingRows
             }
             .themedCard(padding: 14)
             VStack(spacing: 6) {
@@ -145,6 +146,36 @@ struct SettingsView: View {
             }
             .themedCard(padding: 14)
         }
+    }
+
+    /// Developer: the host render test's pose timing (PoseTiming), changed live while it runs. Only the test's pose
+    /// stream uses it; "Glasses hold the Space" always sends the baseline.
+    private var hostRenderTimingRows: some View {
+        let t = hostRenderTest.timing
+        func edit(_ change: (inout PoseTiming.Options) -> Void) {
+            var o = hostRenderTest.timing
+            change(&o)
+            hostRenderTest.setTiming(o)
+        }
+        return VStack(alignment: .leading, spacing: 4) {
+            Text(L("Pose timing (host render test only, live)")).font(.footnote.weight(.semibold)).foregroundStyle(Theme.ink2)
+            Stepper(value: Binding(get: { t.leadMs }, set: { v in edit { $0.leadMs = v } }),
+                    in: PoseTiming.Options.leadRange, step: PoseTiming.Options.leadStep) {
+                Text(String(format: L("Pose lead: %ld ms"), t.leadMs)).foregroundStyle(Theme.ink)
+            }
+            Picker(L("Angular velocity"), selection: Binding(get: { t.velocity }, set: { v in edit { $0.velocity = v } })) {
+                ForEach(PoseTiming.Velocity.allCases, id: \.self) { v in Text(v.description).tag(v) }
+            }
+            .foregroundStyle(Theme.ink)
+            Toggle(L("Gyro bias in field 9"), isOn: Binding(get: { t.bias }, set: { v in edit { $0.bias = v } }))
+                .tint(Theme.accent).foregroundStyle(Theme.ink)
+            Picker(L("Pose sending"), selection: Binding(get: { t.steady }, set: { v in edit { $0.steady = v } })) {
+                Text(L("Bursts (as they come)")).tag(false)
+                Text(L("Steady 1 kHz")).tag(true)
+            }
+            .pickerStyle(.segmented)
+        }
+        .padding(.vertical, 6)
     }
 
     /// Desktop mode, the dock and the screen's size (17 Dec 2026).

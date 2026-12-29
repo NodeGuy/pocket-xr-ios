@@ -31,6 +31,24 @@ final class HostRenderTest: ObservableObject {
     /// The record is on the glasses' picture: the Space is drawn from straight ahead, with the record's field of view.
     private(set) var recordsDrawn = false
 
+    /// The pose timing controls (PoseTiming): set before or during the test, applied to its pose stream live, and the
+    /// stream put back to the baseline when it ends. Kept for the next test in this run of the app only.
+    @Published private(set) var timing = PoseTiming.Options.baseline
+
+    func setTiming(_ o: PoseTiming.Options) {
+        var o = o
+        o.leadMs = min(max(o.leadMs, PoseTiming.Options.leadRange.lowerBound), PoseTiming.Options.leadRange.upperBound)
+        guard o != timing else { return }
+        timing = o
+        AppLog.line("host render test: pose timing now \(o)\(running && streaming ? "" : " (applies when the test streams its poses)")")
+        if running && streaming { HostRenderLink.shared.setOptions(o) }
+    }
+
+    /// The test's pose stream is running (its timing applied).
+    private var streaming = false
+    /// When the pose timing statistics were last taken (host seconds).
+    private var timingAt = 0.0
+
     private enum Phase { case idle, asking3D, holding, ending }
     private var phase = Phase.idle
     private var stopWhy: String?
@@ -237,8 +255,13 @@ final class HostRenderTest: ObservableObject {
             stopWhy = stopWhy ?? "the record could not be drawn"
             return
         }
+        HostRenderLink.shared.setOptions(timing)
+        streaming = true
         HostRenderLink.shared.start()
         _ = HostRenderLink.shared.takeStats()
+        _ = HostRenderLink.shared.takeTiming()
+        timingAt = ProcessInfo.processInfo.systemUptime
+        AppLog.line("host render test: pose timing \(timing)")
         guard await watch(HostRenderTestPlan.recordsBeforeSceneS, { _ in L("Drawing the record…") }) else { return }
         if !HostRenderLink.shared.fed {
             // The connection may still be dialling: a little longer.
@@ -267,8 +290,11 @@ final class HostRenderTest: ObservableObject {
             let now = ProcessInfo.processInfo.systemUptime
             if now - statsAt >= 10 {
                 let p = HostRenderLink.shared.takeStats()
-                AppLog.line(String(format: "host render test: %.0f s: %ld poses sent (%.0f/s), %ld not sent", now - holdStart, p.sent,
-                                   Double(p.sent) / max(now - statsAt, 0.001), p.failed))
+                let t = HostRenderLink.shared.takeTiming()
+                let since = now - self.timingAt
+                self.timingAt = now
+                AppLog.line(String(format: "host render test: poses at %.0f s: ", now - holdStart) + t.stats.line(seconds: since, options: t.options)
+                            + String(format: "; %ld not sent", p.failed))
                 statsAt = now
             }
             let scene = self.seen.held ? L("held (scene 1, tracker 100)") : self.seen.scene1 ? L("scene 1 seen") : L("no scene 1 yet")
@@ -492,7 +518,15 @@ final class HostRenderTest: ObservableObject {
             AppLog.line("host render test: scene mode 0: no answer from the settings thread; the next control link turns it off if needed")
         }
         removeRecords()
+        if streaming {
+            let t = HostRenderLink.shared.takeTiming()
+            let since = ProcessInfo.processInfo.systemUptime - timingAt
+            if t.stats.sends > 0 { AppLog.line("host render test: poses, last window: " + t.stats.line(seconds: since, options: t.options)) }
+        }
         HostRenderLink.shared.stop()
+        // The pose stream back as it always was, for "Glasses hold the Space".
+        HostRenderLink.shared.setOptions(.baseline)
+        streaming = false
         GlassesNetLog.shared.watch(nil)
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()

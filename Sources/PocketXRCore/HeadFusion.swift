@@ -13,13 +13,18 @@ public struct HeadSample: Equatable, Sendable {
     public var recentres: Int
     /// The glasses' own stamp for the sample, ns on their IMU clock (host render sends its poses on it); 0 if unknown.
     public var deviceNs: UInt64
+    /// The gyro bias the fusion has learnt and takes out of [rate], in the same head axes, rad/s (the host render test's
+    /// pose timing can send it); zero until learnt.
+    public var bias: SIMD3<Double>
 
-    public init(orientation: Quat, rate: SIMD3<Double>, hostTime: Double, recentres: Int, deviceNs: UInt64 = 0) {
+    public init(orientation: Quat, rate: SIMD3<Double>, hostTime: Double, recentres: Int, deviceNs: UInt64 = 0,
+                bias: SIMD3<Double> = .zero) {
         self.orientation = orientation
         self.rate = rate
         self.hostTime = hostTime
         self.recentres = recentres
         self.deviceNs = deviceNs
+        self.bias = bias
     }
 }
 
@@ -153,7 +158,7 @@ public final class HeadFusion: @unchecked Sendable {
             let host: Int64 = clock.toHost(deviceNs: Int64(bitPattern: s.timestampNs), arrivedNs: Int64(arrived * 1e9))
             let made = HeadSample(
                 orientation: (ref.conjugate * display).normalized, rate: mount.conjugate.rotate(lastGyro), hostTime: Double(host) / 1e9, recentres: recentres,
-                deviceNs: s.timestampNs
+                deviceNs: s.timestampNs, bias: mount.conjugate.rotate(bias)
             )
             newest = made
             out = made
