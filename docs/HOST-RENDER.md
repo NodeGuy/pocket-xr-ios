@@ -19,6 +19,10 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
   frames drawn 75 ms ahead (measured), but that may not be what a working session sends. Not evidence either way.
 - **The glasses' true field of view comes from their factory calibration** (measured, SDK log): 24.7 deg tall in 3D
   side by side, 27.4 deg for the full 1200-row picture. Pocket XR's fixed 25.8 deg is 4-6% off.
+- **RealWarp, a working third-party Mac app, does it the SDK's way** (measured, 29 s on the 1S): one raw pose per
+  frame (60 Hz) **with the angular velocity in field 7**, and a frame info message (102) per frame, drawn 55.7 ms
+  ahead. No scene mode command and no LSR message (205) during the recording. Its users report no jitter. So the
+  angular velocity is the prime suspect for what Pocket XR is missing; build 11 can send it.
 - **Still reliable from those recordings:** the field of view (from the glasses' own calibration, logged by the
   SDK), the pose message's field numbers (field 7 = angular velocity), and frame info's layout.
 
@@ -322,6 +326,32 @@ not have warped these frames. What the SDK sent:
 in a session that did not work on the 1S. The pose rate, the lack of prediction in the stream, and the 75 ms frame
 lead may not hold for a working session. A working run would need an SDK version that supports the 1S, or other
 glasses it supports.
+
+## RealWarp (third-party Mac app, no XREAL SDK) on the 1S, 2026-12-29
+
+A published Mac app whose users report windows with no jitter or shake. 29 s recorded mid-session on the MacBook
+(so its start-up commands weren't captured; no RPC commands were sent during it). Only its traffic to our own
+glasses was observed; the app itself was not examined.
+
+- **Poses:** `nr_perception_head_tracking_remote`, definition 1, one per frame (60 Hz, gaps 15.5-17.9 ms), stamped
+  with the newest sensor sample's time (lead 0 against it) and orientation matching the stamp: raw, unpredicted.
+  Fields 1, 2, 3 and **7 only**. Field 3 is a second clock (the Mac's).
+- **Field 7 = angular velocity in the head frame:** it equals the glasses' raw gyro as (x, -y, -z) (per-axis
+  correlation 1.000, -1.000, -1.000; magnitude ratio 1.001). That is exactly Pocket XR's head-frame rate for One
+  glasses (`HeadFusion` turns the gyro by (1, -1, -1)), i.e. build 11's "field 7, head frame" option (ours has the
+  learnt gyro bias subtracted; the difference is tiny).
+- **Frame info (102), one per frame, 60.0 a second:** frame number counting up by 1, warp mode 2, the pose stream's
+  GUID, buffer mode 1 (side by side), pose time = glasses' now + 55.7 ms, data device time and field 12 = glasses'
+  now, two eye entries. The same layout as the SDK's.
+- **Not seen:** scene mode (10281), LSR mode (205), field 9 (bias). Whether it also draws a record in the picture
+  can't be told from traffic.
+
+What it suggests (inferred): poses at only 50-60 Hz look solid if each carries the turn rate, which means something
+on the glasses carries each pose forward by it to each display block. Our reading found no use of angular velocity
+in the compositor, but the remote tracker that feeds it (in pilot) wasn't read for that, and xreal-spatial-desk's
+notes say the glasses carry the host's pose forward. Pocket XR sends no angular velocity, so its poses are held as
+they are until the next one arrives, which would give exactly a lag proportional to head speed. Test: build 11 with
+Angular velocity = field 7, head frame, and lead 0.
 
 ## XREAL's SDK compared with Pocket XR
 
