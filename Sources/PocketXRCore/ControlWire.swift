@@ -27,13 +27,20 @@ public enum ControlWire {
     /// firmware 2.1.0 (HostRender). It tells the glasses' system host render is on (their menu stops, their own recentre
     /// refuses); the frames' records switch the picture itself.
     public static let sceneMode = 10281
+    /// The glasses' net log (0x2828): { 1: 1 } makes their modules connect to the phone on TCP 51989 and write their
+    /// log (GlassesNetLog), an empty request stops it. From xreal-spatial-desk (hostrender.py), used there with host
+    /// render on a 1S on firmware 2.1.0. Only turned on while host render runs, to see whether the records are read.
+    public static let netLog = 10280
+    /// The glasses' own picture distance (0x28A0), metres: read only, logged when host render starts, as a small picture of
+    /// their own was seen to go with records not read (xreal-spatial-desk).
+    public static let distanceGet = 10400
 
     public static let sendable: Set<Int> = [
         heartbeat, stereoGet, stereoSet, ultrawideGet, ultrawideSet, sizeRange, sizeGet, sizeSet,
-        anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode,
+        anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode, netLog, distanceGet,
     ]
     public static let forbidden: Set<Int> = [10079, 10325, 10326, 10327, 10328]
-    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode]
+    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog]
 
     public enum WireError: Error { case notSendable(Int) }
 
@@ -156,6 +163,7 @@ public enum ControlWire {
     /// Recentre in Ultrawide (10279, an empty request): the glasses bring their own canvas in front of the head.
     public static func recenterFrame(_ id: UInt32) throws -> [UInt8] { try rpc(recenter, id) }
     public static func sceneModeFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(sceneMode, id, pbVarint(1, on ? 1 : 0)) }
+    public static func netLogFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(netLog, id, pbVarint(1, on ? 1 : 0)) }
 
     /// Any screen size outside this is not believed, whatever range the glasses answer (Pocket XR's
     /// SCREEN_SIZE_LOWEST and SCREEN_SIZE_HIGHEST).

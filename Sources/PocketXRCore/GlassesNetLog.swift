@@ -1,0 +1,123 @@
+import Darwin
+import Foundation
+
+/// The glasses' own log while host render runs (from xreal-spatial-desk, `hostrender.py` NetLog): with the net log on
+/// (ControlWire.netLog, 0x2828 { 1: 1 }) the glasses' modules connect to the phone on TCP [port] and write lines. Only
+/// the lines that say whether the frames' records are read go to Pocket XR's log: the compositor's status line every
+/// 1000 frames (`space:… scene:… percep:… src/read_…`), scene mode changes and metadata or warp errors.
+/// Host render is held when the status says scene 1 with tracker 100; scene 0 with tracker 2 means the records aren't
+/// being read, and `src/read_…` says which part of each frame the glasses read.
+public final class GlassesNetLog: @unchecked Sendable {
+    public static let port: UInt16 = 51989
+    public static let shared = GlassesNetLog()
+
+    private let lock = NSLock()
+    private var server: Int32 = -1
+    private var conns = Set<Int32>()
+    private var shown = 0
+    private var windowStart = 0.0
+
+    static let pattern = try! NSRegularExpression(
+        pattern: "scene_mode changed|not_shown|space:\\d+ scene|Warp error|invalid scene|unsupported|unexpected metadata|"
+            + "metadata_internal|metadata_size|change glasses mode|perception_type|Switch perception|pose_error|SetPoseGuid|LSR",
+        options: [.caseInsensitive])
+
+    /// Whether [line] is one worth keeping.
+    public static func keeps(_ line: String) -> Bool {
+        pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
+    }
+
+    /// Listens on [port]; true if listening (already or now).
+    @discardableResult
+    public func start() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if server >= 0 { return true }
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        guard s >= 0 else { plog("glasses log: no socket (\(errno))"); return false }
+        var one: Int32 = 1
+        setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, socklen_t(MemoryLayout<Int32>.size))
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
+        var addr = sockaddr_in()
+        addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+        addr.sin_family = sa_family_t(AF_INET)
+        addr.sin_port = Self.port.bigEndian
+        addr.sin_addr.s_addr = INADDR_ANY.bigEndian
+        let bound = withUnsafePointer(to: &addr) {
+            $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
+        }
+        guard bound == 0, listen(s, 8) == 0 else {
+            plog("glasses log: can't listen on \(Self.port) (\(errno))")
+            Darwin.close(s)
+            return false
+        }
+        server = s
+        let t = Thread { [weak self] in self?.accept(s) }
+        t.name = "glasses-log"
+        t.start()
+        plog("glasses log: listening on \(Self.port)")
+        return true
+    }
+
+    /// Stops listening and closes the glasses' connections (their reader threads end on the close).
+    public func stop() {
+        lock.lock()
+        let s = server, open = conns
+        server = -1
+        conns.removeAll()
+        lock.unlock()
+        if s >= 0 { shutdown(s, SHUT_RDWR); Darwin.close(s) }
+        for c in open { shutdown(c, SHUT_RDWR) }
+    }
+
+    private func accept(_ s: Int32) {
+        var n = 0
+        while true {
+            let c = Darwin.accept(s, nil, nil)
+            if c < 0 { return }
+            lock.lock()
+            let live = server == s
+            if live { conns.insert(c) }
+            lock.unlock()
+            guard live else { Darwin.close(c); return }
+            n += 1
+            let id = n
+            let t = Thread { [weak self] in self?.read(c, id) }
+            t.name = "glasses-log-\(id)"
+            t.start()
+        }
+    }
+
+    private func read(_ c: Int32, _ id: Int) {
+        var buf = [UInt8]()
+        var chunk = [UInt8](repeating: 0, count: 16384)
+        var lines = 0
+        defer {
+            lock.lock(); let mine = conns.remove(c) != nil; lock.unlock()
+            _ = mine
+            Darwin.close(c)
+        }
+        while true {
+            let k = chunk.withUnsafeMutableBytes { recv(c, $0.baseAddress, $0.count, 0) }
+            if k <= 0 { break }
+            buf.append(contentsOf: chunk[0..<k])
+            while let nl = buf.firstIndex(of: 10) {
+                let line = String(decoding: buf[..<nl], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                buf.removeSubrange(...nl)
+                lines += 1
+                if lines == 1 { plog("glasses log [\(id)]: \(String(line.suffix(160)))") }
+                if Self.keeps(line) && allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
+            }
+            if buf.count > 1 << 16 { buf.removeAll() } // no line ends: not a log
+        }
+        plog("glasses log [\(id)]: closed after \(lines) lines")
+    }
+
+    /// At most 20 kept lines a second, so a flood of errors can't fill the log.
+    private func allow() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        let now = Date().timeIntervalSince1970
+        if now - windowStart >= 1 { windowStart = now; shown = 0 }
+        shown += 1
+        return shown <= 20
+    }
+}

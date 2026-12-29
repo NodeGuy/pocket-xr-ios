@@ -330,6 +330,16 @@ private func controlWireChecks() {
     check(ControlWire.sendable.contains(10281), "message 10281 (host render's scene mode) may be sent")
     let sceneOn: [UInt8]? = try? ControlWire.sceneModeFrame(id, on: true)
     check(sceneOn == hexBytes("28 29 00 00 00 08 80 00 00 01 1a 02 08 01"), "scene mode on (10281 = 1)")
+    // And, only while host render runs, the glasses' net log (0x2828, xreal-spatial-desk's int_body(1)) and the distance
+    // read (0x28A0).
+    let netOn: [UInt8]? = try? ControlWire.netLogFrame(id, on: true)
+    check(netOn == hexBytes("28 28 00 00 00 08 80 00 00 01 1a 02 08 01"), "net log on (10280 = 1)")
+    let netOff: [UInt8]? = try? ControlWire.netLogFrame(id, on: false)
+    check(netOff == hexBytes("28 28 00 00 00 06 80 00 00 01 1a 00"), "net log off (10280, an empty request)")
+    let distance: [UInt8]? = try? ControlWire.rpc(ControlWire.distanceGet, id)
+    check(distance == hexBytes("28 a0 00 00 00 06 80 00 00 01 1a 00"), "the distance read (10400)")
+    check(GlassesNetLog.keeps("space:1 scene:0 plane:0 percep:2 dp_in:0 duty:0.90 src/read_0/0:1760x1100"), "the compositor's status line is kept")
+    check(!GlassesNetLog.keeps("[I] [pilot] battery 80"), "an ordinary log line is not kept")
 
     // The size answers: 10397's value in field 2, 10396's range in fields 2 and 3 of the answer (field 4).
     func answer(_ type: Int, _ body: [UInt8]) -> ControlWire.Answer? {

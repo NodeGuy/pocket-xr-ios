@@ -191,6 +191,8 @@ public final class SettingsControl: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: sceneLeftOnKey) }
     }
     private var sceneOffUnanswered = 0
+    /// The glasses' net log was turned on on this link (host render), to be turned off with it.
+    private var netLogOn = false
     /// A 0 with no answer was already counted on this link.
     private var sceneOffCountedOnLink = false
 
@@ -206,6 +208,16 @@ public final class SettingsControl: @unchecked Sendable {
         // Host render is for the One family only: an Aura is never sent scene mode, on or off.
         guard glasses.family == .one, let l = link, !l.closed else { return }
         if on {
+            // What the glasses themselves say about the frames' records goes to the log (GlassesNetLog), and their own
+            // picture's size and distance, which were seen to matter (xreal-spatial-desk).
+            let size = l.get(ControlWire.sizeGet)?.value, distance = l.get(ControlWire.distanceGet)?.value
+            plog("host render: the glasses' own picture: size \(size.map { String(format: "%.2f", $0) } ?? "?"), "
+                 + "distance \(distance.map { String(format: "%.1f m", $0) } ?? "?")")
+            if GlassesNetLog.shared.start() {
+                let a: ControlWire.Answer? = (try? l.request("net log on") { try ControlWire.netLogFrame($0, on: true) }) ?? nil
+                netLogOn = a?.result == 0
+                if !netLogOn { GlassesNetLog.shared.stop() }
+            }
             // xreal-spatial-desk's notes: after a drop, sending 1 again is a silent no-op; 0 then 1 brings it back.
             if sceneSent || Self.sceneLeftOn { _ = sceneRequest(l, false) }
             Self.sceneLeftOn = true
@@ -213,6 +225,11 @@ public final class SettingsControl: @unchecked Sendable {
             sceneSent = a?.result == 0
             if a != nil { sceneOffUnanswered = 0 }
             return
+        }
+        if netLogOn {
+            _ = try? l.request("net log off") { try ControlWire.netLogFrame($0, on: false) }
+            netLogOn = false
+            GlassesNetLog.shared.stop()
         }
         guard sceneSent || Self.sceneLeftOn else { return }
         if sceneRequest(l, false) != nil {
