@@ -279,6 +279,7 @@ final class HostRenderTest: ObservableObject {
         }
 
         // 5. The record and the poses, then scene mode 1 and LSR.
+        let recordsAt = ProcessInfo.processInfo.systemUptime
         guard drawRecords() else {
             stopWhy = stopWhy ?? "the record could not be drawn"
             return
@@ -301,7 +302,6 @@ final class HostRenderTest: ObservableObject {
             return
         }
         status = L("Scene mode 1…")
-        let sceneAt = ProcessInfo.processInfo.systemUptime
         sceneAsked = true
         let scene = await GlassesControl.shared.testStep(.sceneOn(link: links), timeoutS: 20)
         sceneAnswer = scene?.result
@@ -312,7 +312,9 @@ final class HostRenderTest: ObservableObject {
         guard healthy() else { return }
         let lsr = HostRenderLink.shared.sendLateWarp()
         AppLog.line("host render test: scene mode 1 accepted; glasses mode LSR (205) \(lsr ? "sent again" : "not sent (the poses' connection is not up)") on the poses' connection")
-        guard await reenterFor90(acceptedAt: sceneAt) else { return }
+        // From when the record went up: the glasses enter host render as soon as they see it with the poses, before
+        // scene mode 1 is even sent (seen in build 15), and log the display rate then.
+        guard await reenterFor90(since: recordsAt) else { return }
 
         // 6. Hold it.
         let holdStart = ProcessInfo.processInfo.systemUptime
@@ -340,15 +342,15 @@ final class HostRenderTest: ObservableObject {
     private static let rateCheckS = 3.2
     private static let reenterWaitS = 1.5
 
-    /// With PoseTiming.Options.reenterFor90: reads the display rate the glasses gave since scene mode 1 went out
-    /// ([acceptedAt]); at 60 Hz, scene mode 0 and 1 again once (SettingsControl.TestStep.sceneReenter), then LSR again,
+    /// With PoseTiming.Options.reenterFor90: reads the display rate the glasses gave since the record went up
+    /// ([since]: when the record went up, as the glasses can enter host render from it alone); at 60 Hz, scene mode 0 and 1 again once (SettingsControl.TestStep.sceneReenter), then LSR again,
     /// and the rate read once more. False if the test is to stop.
-    private func reenterFor90(acceptedAt: Double) async -> Bool {
+    private func reenterFor90(since: Double) async -> Bool {
         guard timing.reenterFor90 else { return true }
         guard await watch(Self.rateCheckS, { _ in L("Reading the glasses' display rate…") }) else { return false }
-        let rate = GlassesNetLog.shared.displayRate(since: acceptedAt)
+        let rate = GlassesNetLog.shared.displayRate(since: since)
         guard let r = rate, r.perception == 100 else {
-            AppLog.line("host render test: the glasses' log gave no display rate under host render since scene mode 1"
+            AppLog.line("host render test: the glasses' log gave no display rate under host render since the record went up"
                         + "\(rate.map { " (newest: \($0))" } ?? ""); no re-entry")
             return true
         }
