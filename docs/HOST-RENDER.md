@@ -201,8 +201,11 @@ Use the same SDK version we read statically, 3.1.2 (a 3.1.9 preview exists; try 
    `Library/PackageCache/com.cysharp.unitask@*` folder from another project).
 7. In Package Manager, select XREAL XR Plugin Experimental, the **Samples** tab, **Standalone**, Import. Open the
    scene `Assets/Samples/.../Standalone/HelloMR/HelloMR.unity`.
-8. Edit, Project Settings, XR Plug-in Management, the desktop (monitor icon) tab: tick **XREAL**. Accept the fixes
-   Project Validation offers.
+8. Edit, Project Settings, XR Plug-in Management, the desktop (monitor icon) tab: tick **XREAL** and **untick
+   Initialize XR on Startup** (on the desktop the SDK starts XR itself when you press Enter XR Experience, after it
+   has connected; started at launch, the plugin crashes in `FunctionLoader::GetWrapper<NRHMDWrapper>`). Accept the
+   fixes Project Validation offers. Also Player, Other Settings, **Active Input Handling: Both**: the sample's UI
+   uses the old input module, and with the new Input System alone its buttons don't click.
 9. File, Build Profiles: macOS (switch to it if it isn't active), add the open scene to the scene list, Build. This
    makes `HelloMR.app`.
 
