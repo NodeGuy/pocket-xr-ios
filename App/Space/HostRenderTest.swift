@@ -62,6 +62,8 @@ final class HostRenderTest: ObservableObject {
     private var infoFailSaid = false
     /// The glasses left host render while frame details went over the network: the full record for the rest of the run.
     private var networkLost = false
+    private var networkSaid = false
+    private var backSaid = false
     /// The glasses' clock minus the host's, taken at the run's first frame info.
     private var clockOffset: Int64?
 
@@ -470,6 +472,8 @@ final class HostRenderTest: ObservableObject {
         perFrameFailed = false
         infoFailSaid = false
         networkLost = false
+        networkSaid = false
+        backSaid = false
         clockOffset = nil
         recordsDrawn = true
         GlassesControl.shared.setTestRecordShown(true)
@@ -493,7 +497,10 @@ final class HostRenderTest: ObservableObject {
         if shown == .network {
             // Leaving network mode: the full record back on both eyes now, even if this frame stays straight ahead.
             showFixed(nil)
-            if head == nil { AppLog.line("host render test: frame details back in the picture (the fixed record)") }
+            if head == nil, !backSaid {
+                backSaid = true
+                AppLog.line("host render test: frame details back in the picture (the fixed record; said once)")
+            }
         }
         guard let head else {
             showFixed("frames drawn straight ahead again, the fixed record back")
@@ -554,7 +561,8 @@ final class HostRenderTest: ObservableObject {
         }
         layers[0].contents = image
         layers[1].contents = black
-        if shown != .network {
+        if shown != .network, !networkSaid {
+            networkSaid = true
             AppLog.line("host render test: frame details over the network: frame info (\(info.count) bytes) before each frame, "
                         + "a \(simple.count) byte record in the picture (\(HostRenderTestPlan.usedPixels(simple)) pixels of the left eye's "
                         + "top rows); frame \(frame), \(head == nil ? "drawn straight ahead" : "drawn per frame"), pose time \(poseNs) ns, "
@@ -650,6 +658,8 @@ final class HostRenderTest: ObservableObject {
         let why = stopWhy ?? "stopped"
         status = L("Ending: scene mode 0…")
         GlassesControl.shared.endTest()
+        // The full record back on screen (the next frames) before scene mode 0, as host render has always been left.
+        try? await Task.sleep(nanoseconds: 100_000_000)
         // Scene mode 0 first, with the record still drawn, as xreal-spatial-desk and Android leave host render; the settings
         // thread sends it only if scene mode 1 may have been taken, then turns the glasses' log off.
         let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries), timeoutS: 30)
