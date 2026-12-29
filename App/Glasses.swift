@@ -74,6 +74,8 @@ final class GlassesSceneDelegate: UIResponder, UIWindowSceneDelegate {
     var window: UIWindow?
     /// The external screen while it is connected, for the resolution picker.
     static weak var screen: UIScreen?
+    /// The glasses' window while it is shown, for the host render test's record (HostRenderTest).
+    static weak var glassesWindow: UIWindow?
 
     /// Sets the screen to the size picked in Settings when it offers it, or back to its preferred mode.
     static func applyMode(_ screen: UIScreen) {
@@ -95,6 +97,7 @@ final class GlassesSceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = GlassesRootController()
         window.isHidden = false
         self.window = window
+        Self.glassesWindow = window
         AppModel.shared.display = info
         UIApplication.shared.isIdleTimerDisabled = true
     }
@@ -102,8 +105,10 @@ final class GlassesSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidDisconnect(_ scene: UIScene) {
         AppLog.line("glasses: external display gone")
         SpaceController.shared.hostRenderGone()
+        HostRenderTest.shared.screenGone()
         AppModel.shared.display = DisplayInfo()
         Self.screen = nil
+        if Self.glassesWindow === window { Self.glassesWindow = nil }
         UIApplication.shared.isIdleTimerDisabled = false
         SpaceController.shared.attachGlasses(nil)
         window = nil

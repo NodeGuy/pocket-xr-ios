@@ -66,6 +66,20 @@ public final class HostRenderLink: @unchecked Sendable {
         }
     }
 
+    /// Glasses mode LSR (HostRender.lateWarpFrame) again on the poses' connection, as xreal-spatial-desk's
+    /// hostrender.py sends it right after scene mode 1 is answered (the connection already sent one when it opened).
+    /// False if not streaming or not sent whole (the connection is then dialled again, as for a pose).
+    @discardableResult
+    public func sendLateWarp() -> Bool {
+        let frame = HostRender.lateWarpFrame()
+        lock.lock(); defer { lock.unlock() }
+        guard wanted, fd >= 0 else { return false }
+        let n = frame.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, frame.count, MSG_DONTWAIT) }
+        if n == frame.count { return true }
+        if n >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK) { shutdown(fd, SHUT_RDWR) }
+        return false
+    }
+
     /// One went out in the last 0.1 s.
     public var fed: Bool {
         lock.lock(); defer { lock.unlock() }

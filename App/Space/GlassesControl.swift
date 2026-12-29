@@ -82,6 +82,28 @@ final class GlassesControl {
 
     var linked: Bool { control != nil && state.link }
 
+    /// The control link was started for the One family (host render's glasses).
+    var isOne: Bool { control != nil && one }
+
+    // MARK: The host render test (HostRenderTest)
+
+    /// The test is starting (its steps may send) or has ended (a step still queued sends nothing but scene mode 0).
+    func beginTest() { control?.beginTest() }
+    func endTest() { control?.endTest() }
+    /// The test's record is on the glasses' screen (scene mode 1 is refused without it).
+    func setTestRecordShown(_ shown: Bool) { control?.setTestRecordShown(shown) }
+
+    /// Runs one step of the host render test on the settings thread and waits up to [timeoutS] for what it did; nil with
+    /// no control link or no answer in time (the step may still run later: endTest keeps it from sending).
+    func testStep(_ step: SettingsControl.TestStep, timeoutS: Double) async -> SettingsControl.TestAnswer? {
+        guard let c = control else { return nil }
+        return await withCheckedContinuation { (k: CheckedContinuation<SettingsControl.TestAnswer?, Never>) in
+            let once = ResumeOnce(k)
+            c.hostRenderTest(step) { a in once.resume(a) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeoutS) { once.resume(nil) }
+        }
+    }
+
     /// Puts the glasses' settings right again (after PC VR asks for 3D or ends).
     func apply() { control?.apply() }
 }
@@ -89,4 +111,20 @@ final class GlassesControl {
 /// Whether the Space wants the glasses in 3D side by side (read on the glasses' settings thread).
 enum SpaceStereo {
     nonisolated(unsafe) static var wanted = false
+}
+
+/// A continuation resumed once: by the first of an answer and a timeout.
+final class ResumeOnce<T: Sendable>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var k: CheckedContinuation<T, Never>?
+
+    init(_ k: CheckedContinuation<T, Never>) { self.k = k }
+
+    func resume(_ value: T) {
+        lock.lock()
+        let k = self.k
+        self.k = nil
+        lock.unlock()
+        k?.resume(returning: value)
+    }
 }

@@ -42,6 +42,8 @@ public enum HostRender {
     static let magicLow: UInt32 = 0xB2DC_F8E6
     /// warp_mode 2: the full late warp.
     static let warpPlane: UInt64 = 2
+    /// buffer_mode 1: side by side, an entry per eye (0 is one picture and one entry for both eyes).
+    static let sideBySide: UInt64 = 1
     /// The warp's plane, metres ahead. XREAL's SDK sends 100 km: the warp turns the picture and nothing else. Nearer,
     /// the glasses shift each eye for a plane that near, which a picture drawn once from between the eyes doesn't match.
     static let planeFarM: Float = 100_000
@@ -107,15 +109,23 @@ public enum HostRender {
     /// (their latency statistics only), frame number [frame]. [named]: the GUID that hands the glasses' warp to the
     /// remote tracker; without it they warp with no pose and [q] must be no turn. Framed: magic, length (big endian),
     /// magic's low word, the protobuf.
-    public static func record(_ q: Quat, tanX: Float, tanY: Float, poseNs: UInt64, frame: UInt64, named: Bool) -> [UInt8] {
+    ///
+    /// [eyes] 2: side by side (buffer mode 1, field 6), an entry per eye numbered 0 and 1 (field 1), each with the same
+    /// pose and tangents (now [tanX] x [tanY] of one eye's half), as xreal-spatial-desk's lsrcard writes it for the
+    /// glasses' 3D input (tools/linux/lsr/lsrcard.c, `payload`). Eye 0's number and buffer mode 0 are zero and left
+    /// out, so [eyes] 1 gives exactly the one picture record.
+    public static func record(_ q: Quat, tanX: Float, tanY: Float, poseNs: UInt64, frame: UInt64, named: Bool,
+                              eyes: Int = 1) -> [UInt8] {
         let pose = transform(q)
         let fov = ControlWire.pbFloat(1, -tanX) + ControlWire.pbFloat(2, tanX) + ControlWire.pbFloat(3, tanY) + ControlWire.pbFloat(4, -tanY)
         let point = ControlWire.pbFloat(3, -planeFarM)
         let normal = ControlWire.pbFloat(3, 1)
         let eye = ControlWire.pbMessage(2, pose) + ControlWire.pbMessage(3, fov) + ControlWire.pbMessage(4, point) + ControlWire.pbMessage(5, normal)
-        var body = pbVarint(3, warpPlane) + pbVarint(7, poseNs)
+        let stereo = eyes == 2
+        var body = pbVarint(3, warpPlane) + pbVarint(6, stereo ? sideBySide : 0) + pbVarint(7, poseNs)
         if named { body += pbVarint(4, guidHigh) + pbVarint(5, definition3DoF) }
-        body += ControlWire.pbMessage(8, eye) + pbVarint(9, frame)
+        for i in 0..<(stereo ? 2 : 1) { body += ControlWire.pbMessage(8, pbVarint(1, UInt64(i)) + eye) }
+        body += pbVarint(9, frame)
         return le32(magic) + be32(UInt32(body.count)) + le32(magicLow) + body
     }
 

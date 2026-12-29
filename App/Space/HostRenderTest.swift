@@ -1,0 +1,523 @@
+import PocketXRCore
+import QuartzCore
+import UIKit
+
+/// The host render test (Settings, "Host render test (3D, 60 s)"; HostRenderTestPlan): one press finds out whether XREAL
+/// One family glasses take host render from 3D side by side, 3840x1080 at 60 Hz.
+///
+///   1. Refused, with nothing sent, unless the glasses are a screen, the control link is open, the glasses picked are
+///      the One family and their head tracking stream is up. The "Glasses hold the Space" switch is turned off first.
+///   2. 3D side by side (10274 = 1), and the glasses' screen waited for as 3840x1080, up to 10 s.
+///   3. The glasses' own log: the phone listens, then 10280 = 1.
+///   4. Android's guard: no scene mode 1 until the glasses have been up 30 s. iOS can't read their uptime, so the control
+///      link must have been open 30 s.
+///   5. The fixed record at x = 0 and x = 1920 of the top two rows, the head's poses streamed to the glasses' remote
+///      tracker (the record names it), then, as xreal-spatial-desk's hostrender.py, scene mode 1 (10281 = 1) and glasses
+///      mode LSR (205 in device message 11000; the poses' connection sent one already when it opened).
+///   6. 60 s with the glasses' status lines logged, then scene mode 0 (tried 3 times), the record off, the poses
+///      stopped and the glasses' log off; the glasses stay in 3D. It ends early on a second press, the app going to the
+///      background, the glasses' screen going or changing, or the control link closing.
+///
+/// While the record is drawn the Space is drawn from straight ahead with the record's field of view (the record says no
+/// turn): if the glasses take host render they turn it to the head themselves, so the windows stay put in the room.
+@MainActor
+final class HostRenderTest: ObservableObject {
+    static let shared = HostRenderTest()
+
+    @Published private(set) var running = false
+    /// A short line for the phone: what the test is doing, then its result.
+    @Published private(set) var status = ""
+
+    /// The record is on the glasses' picture: the Space is drawn from straight ahead, with the record's field of view.
+    private(set) var recordsDrawn = false
+
+    private enum Phase { case idle, asking3D, holding, ending }
+    private var phase = Phase.idle
+    private var stopWhy: String?
+    private var layers = [CALayer]()
+    private var layerWindow: UIWindow?
+    private var links = 0
+    private var seen = HostRenderTestPlan.Seen()
+    private var sceneAsked = false
+    private var sceneAnswer: Int?
+    /// The glasses read 3D side by side back (10273 = 1) after the test's 3D step.
+    private var confirmed3D = false
+    /// How long the control link must stay the same, after the screen is 3840x1080, before it is the test's: the
+    /// display's re-plug after the 3D switch can close it a moment later.
+    private static let linkSettleS = 3.0
+    private var observers = [NSObjectProtocol]()
+    private var background = UIBackgroundTaskIdentifier.invalid
+
+    private init() {}
+
+    /// The button: starts the test, or stops it while it runs.
+    func press() {
+        if running { stop("the button was pressed again") } else { start() }
+    }
+
+    /// Ends the test early for [why] (scene mode 0 and the rest follow).
+    func stop(_ why: String) {
+        guard running, phase != .ending else { return }
+        if stopWhy == nil {
+            stopWhy = why
+            AppLog.line("host render test: stopping: \(why)")
+        }
+        // A step queued and not yet run sends nothing now (but the end's scene mode 0).
+        GlassesControl.shared.endTest()
+    }
+
+    /// Why the test can't start now, or nil.
+    private func refusal() -> String? {
+        let space = SpaceController.shared
+        if GlassesSceneDelegate.screen == nil || GlassesSceneDelegate.glassesWindow == nil { return "the glasses are not connected as a screen" }
+        if !GlassesControl.shared.linked { return "the glasses' control link is not open" }
+        if !(Probe.shared.snapshot.axesOne && GlassesControl.shared.isOne) { return "the glasses picked are not of the XREAL One family" }
+        if Probe.shared.snapshot.link != .streaming {
+            return "the glasses' head tracking stream is not up (the record names their remote tracker, which needs the app's poses)"
+        }
+        if space.steady { return "Steady mode is on" }
+        if space.desktop { return "Desktop mode is on" }
+        if PcVrSession.shared.active { return "PC VR is running" }
+        return nil
+    }
+
+    private func start() {
+        if let why = refusal() {
+            AppLog.line("host render test: not started: \(why); nothing sent")
+            status = String(format: L("Not started: %@"), why)
+            return
+        }
+        running = true
+        phase = .asking3D
+        stopWhy = nil
+        seen = HostRenderTestPlan.Seen()
+        sceneAsked = false
+        sceneAnswer = nil
+        confirmed3D = false
+        AppLog.line("host render test: start: 3D side by side 3840x1080, \(Int(HostRenderTestPlan.runS)) s of host render. Sends: "
+                    + "reads 10273 (3D), 10404 (Spatial Anchor), 10277 (Ultrawide), 10397 and 10400 (the glasses' picture size and "
+                    + "distance), 10396/10397 where the settings read the size; sets 10274 = 1 (3D, only if not in it), 10280 = 1 then "
+                    + "empty (the glasses' log), 10281 = 1 then empty (scene mode, empty first if it may have been left on); "
+                    + "LSR (205 in device message 11000) and the head's poses (11000) on the poses' connection. Other settings "
+                    + "changes are held until scene mode 0 has gone out")
+        if SpaceController.shared.tracking.hostRender {
+            AppLog.line("host render test: \"Glasses hold the Space\" turned off first, so the two never run together: if it was "
+                        + "running, its pose stream stops and scene mode 0 and the glasses' log off are queued now, before the "
+                        + "test's steps and before other settings are held")
+        }
+        SpaceController.shared.hostRenderOffForTest()
+        observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
+                                                                queue: .main) { _ in
+            MainActor.assumeIsolated { HostRenderTest.shared.wentToBackground() }
+        })
+        observers.append(NotificationCenter.default.addObserver(forName: UIScreen.modeDidChangeNotification, object: nil,
+                                                                queue: .main) { _ in
+            MainActor.assumeIsolated { HostRenderTest.shared.screenModeChanged() }
+        })
+        GlassesNetLog.shared.watch { line in
+            DispatchQueue.main.async { MainActor.assumeIsolated { HostRenderTest.shared.took(line) } }
+        }
+        GlassesControl.shared.beginTest()
+        Task { @MainActor in
+            await self.phases()
+            await self.finish()
+        }
+    }
+
+    /// The glasses' screen went away (sceneDidDisconnect): the record is gone, so scene mode 1 may no longer go out.
+    func screenGone() {
+        guard running else { return }
+        GlassesControl.shared.setTestRecordShown(false)
+        if recordsDrawn { stop("the glasses' screen went away") }
+    }
+
+    private func screenModeChanged() {
+        guard running, recordsDrawn else { return }
+        let size = GlassesSceneDelegate.screen?.currentMode?.size ?? .zero
+        if !HostRenderTestPlan.isSideBySide(width: Int(size.width), height: Int(size.height)) {
+            GlassesControl.shared.setTestRecordShown(false)
+            stop("the glasses' screen changed to \(Int(size.width))x\(Int(size.height))")
+        }
+    }
+
+    /// A kept line of the glasses' own log: its status read, and the part of each frame they read (src) logged plainly.
+    private func took(_ line: String) {
+        seen.take(line)
+        guard running, let st = HostRenderTestPlan.status(line) else { return }
+        var size = "not given"
+        if let src = st.src {
+            switch HostRenderTestPlan.srcFull(src) {
+            case true?: size = "\(src) (full size)"
+            case false?: size = "\(src) (SHRUNK, not the whole input)"
+            case nil: size = src
+            }
+        }
+        let held = st.scene == 1 && st.percep == 100 ? "; host render held" : ""
+        AppLog.line("host render test: glasses status: src \(size), scene \(Self.show(st.scene)), percep \(Self.show(st.percep)), "
+                    + "fps \(st.fps ?? "?")\(held)")
+    }
+
+    private func wentToBackground() {
+        guard running else { return }
+        // Time to send scene mode 0 before iOS suspends the app.
+        if background == .invalid {
+            background = UIApplication.shared.beginBackgroundTask(withName: "host render test") { [weak self] in
+                MainActor.assumeIsolated { self?.endBackground() }
+            }
+        }
+        stop("Pocket XR went to the background")
+    }
+
+    private func endBackground() {
+        if background != .invalid {
+            UIApplication.shared.endBackgroundTask(background)
+            background = .invalid
+        }
+    }
+
+    // MARK: The steps
+
+    private func phases() async {
+        // 2. 3D side by side, then the screen as 3840x1080.
+        status = L("Asking the glasses for 3D side by side…")
+        let st = await GlassesControl.shared.testStep(.stereo, timeoutS: 30)
+        if let st {
+            AppLog.line("host render test: 3D side by side \(st.ok ? "done" : "not done"); the glasses read 3D \(Self.show(st.stereo))")
+        } else {
+            AppLog.line("host render test: 3D side by side: no answer from the settings thread in 30 s")
+        }
+        guard stopWhy == nil else { return }
+        // Ultrawide is 3840x1080 too, but one wide canvas: only 3D read back as 1 goes on.
+        guard let answer3D = st, answer3D.ok, answer3D.stereo == 1 else {
+            stopWhy = "3D side by side was not confirmed (the glasses read 3D \(Self.show(st?.stereo)))"
+            return
+        }
+        confirmed3D = true
+        guard await waitForScreen() else {
+            if stopWhy == nil {
+                let picked = AppModel.shared.screenMode.map { "; Screen size in Settings is \($0), not Automatic" } ?? ""
+                stopWhy = "the glasses' screen did not come back as 3840x1080 in \(Int(HostRenderTestPlan.screenWaitS)) s (it is \(screenText()))\(picked)"
+            }
+            return
+        }
+        phase = .holding
+        guard await waitForSteadyLink() else {
+            stopWhy = stopWhy ?? "the control link did not stay the same for \(Int(Self.linkSettleS)) s after the screen came back"
+            return
+        }
+        logScreen()
+
+        // 3. The glasses' own log.
+        status = L("Turning on the glasses' log…")
+        let log = await GlassesControl.shared.testStep(.netLogOn(link: links), timeoutS: 20)
+        if let log {
+            AppLog.line("host render test: the glasses' log " + (log.ok ? "on" : "not on (result \(Self.show(log.result))); the test goes on without it"))
+        } else {
+            AppLog.line("host render test: the glasses' log: no answer from the settings thread; the test goes on without it")
+        }
+        guard healthy() else { return }
+
+        // 4. Android's 30 s guard, from the control link's age.
+        guard let age = await GlassesControl.shared.testStep(.linkAge, timeoutS: 10), let open = age.linkOpenS else {
+            stopWhy = stopWhy ?? "the control link's age could not be read"
+            return
+        }
+        guard healthy() else { return }
+        let wait = HostRenderTestPlan.guardWaitS(linkOpenS: open)
+        if wait > 0 {
+            AppLog.line(String(format: "host render test: iOS can't read the glasses' uptime; scene mode 1 waits until the control link has been open %.0f s (open %.1f s, %.1f s more), as Android's guard waits for glasses up %.0f s",
+                               HostRenderTestPlan.minUpS, open, wait, HostRenderTestPlan.minUpS))
+            guard await watch(wait, { left in String(format: L("Waiting for the glasses to settle: %ld s"), Int(left.rounded(.up))) }) else { return }
+        } else {
+            AppLog.line(String(format: "host render test: the control link has been open %.1f s (at least %.0f s, Android's guard; iOS can't read the glasses' uptime)", open, HostRenderTestPlan.minUpS))
+        }
+
+        // 5. The record and the poses, then scene mode 1 and LSR.
+        guard drawRecords() else {
+            stopWhy = stopWhy ?? "the record could not be drawn"
+            return
+        }
+        HostRenderLink.shared.start()
+        _ = HostRenderLink.shared.takeStats()
+        guard await watch(HostRenderTestPlan.recordsBeforeSceneS, { _ in L("Drawing the record…") }) else { return }
+        if !HostRenderLink.shared.fed {
+            // The connection may still be dialling: a little longer.
+            guard await watch(3, { _ in L("Drawing the record…") }) else { return }
+        }
+        guard HostRenderLink.shared.fed else {
+            stopWhy = "the head's poses are not reaching the glasses, so the record's named tracker would have none"
+            return
+        }
+        status = L("Scene mode 1…")
+        sceneAsked = true
+        let scene = await GlassesControl.shared.testStep(.sceneOn(link: links), timeoutS: 20)
+        sceneAnswer = scene?.result
+        if scene?.ok != true {
+            stopWhy = stopWhy ?? (scene?.result.map { "the glasses refused scene mode 1 (result \($0))" } ?? "scene mode 1 was not answered")
+            return
+        }
+        guard healthy() else { return }
+        let lsr = HostRenderLink.shared.sendLateWarp()
+        AppLog.line("host render test: scene mode 1 accepted; glasses mode LSR (205) \(lsr ? "sent again" : "not sent (the poses' connection is not up)") on the poses' connection")
+
+        // 6. Hold it.
+        let holdStart = ProcessInfo.processInfo.systemUptime
+        var statsAt = holdStart
+        let held = await watch(HostRenderTestPlan.runS, { [unowned self] left in
+            let now = ProcessInfo.processInfo.systemUptime
+            if now - statsAt >= 10 {
+                let p = HostRenderLink.shared.takeStats()
+                AppLog.line(String(format: "host render test: %.0f s: %ld poses sent (%.0f/s), %ld not sent", now - holdStart, p.sent,
+                                   Double(p.sent) / max(now - statsAt, 0.001), p.failed))
+                statsAt = now
+            }
+            let scene = self.seen.held ? L("held (scene 1, tracker 100)") : self.seen.scene1 ? L("scene 1 seen") : L("no scene 1 yet")
+            return String(format: L("Running: %ld s left; %@"), Int(left.rounded(.up)), scene)
+        })
+        if held { stopWhy = "the \(Int(HostRenderTestPlan.runS)) s ended" }
+    }
+
+    /// Waits up to [screenWaitS] for the glasses' screen as 3840x1080.
+    private func waitForScreen() async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + HostRenderTestPlan.screenWaitS
+        while ProcessInfo.processInfo.systemUptime < end {
+            if stopWhy != nil { return false }
+            if let s = GlassesSceneDelegate.screen, GlassesSceneDelegate.glassesWindow != nil, let m = s.currentMode,
+               HostRenderTestPlan.isSideBySide(width: Int(m.size.width), height: Int(m.size.height)) {
+                return true
+            }
+            status = L("Waiting for the glasses' screen as 3840x1080…")
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return false
+    }
+
+    /// Waits for the control link to stay the same (open, no new one) for [linkSettleS] with the screen 3840x1080, up
+    /// to 20 s; that link becomes the test's (links).
+    private func waitForSteadyLink() async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + 20
+        var since = ProcessInfo.processInfo.systemUptime
+        var seenLink = GlassesControl.shared.state.linksOpened
+        while ProcessInfo.processInfo.systemUptime < end {
+            if stopWhy != nil { return false }
+            let now = ProcessInfo.processInfo.systemUptime
+            let n = GlassesControl.shared.state.linksOpened
+            let size = GlassesSceneDelegate.screen?.currentMode?.size ?? .zero
+            if !GlassesControl.shared.linked || n != seenLink
+                || !HostRenderTestPlan.isSideBySide(width: Int(size.width), height: Int(size.height)) {
+                seenLink = n
+                since = now
+            } else if now - since >= Self.linkSettleS {
+                links = n
+                AppLog.line(String(format: "host render test: control link number %ld steady for %.0f s; it is the test's", n, Self.linkSettleS))
+                return true
+            }
+            status = L("Waiting for the glasses to settle in 3D…")
+            try? await Task.sleep(nanoseconds: 250_000_000)
+        }
+        return false
+    }
+
+    /// Waits [seconds], checking every quarter second that nothing has gone; [say] gives the phone's line from the
+    /// seconds left. False if the test is stopping.
+    private func watch(_ seconds: Double, _ say: (Double) -> String) async -> Bool {
+        let end = ProcessInfo.processInfo.systemUptime + seconds
+        while true {
+            let left = end - ProcessInfo.processInfo.systemUptime
+            if left <= 0 { return true }
+            guard healthy() else { return false }
+            status = say(left)
+            try? await Task.sleep(nanoseconds: UInt64(min(left, 0.25) * 1e9))
+        }
+    }
+
+    /// Whether the test can go on: not stopping, the screen still 3840x1080 in the same window, and the same control link
+    /// open. [baseline]: the control link now is the one to keep.
+    private func healthy() -> Bool {
+        if stopWhy != nil { return false }
+        let state = GlassesControl.shared.state
+        let space = SpaceController.shared
+        // These would change the glasses' mode under scene mode 1; their settings jobs are held until it is off.
+        if space.steady { stopWhy = "Steady mode was turned on (its change waits until scene mode 0 has gone out)"; return false }
+        if space.desktop { stopWhy = "Desktop mode was turned on (its change waits until scene mode 0 has gone out)"; return false }
+        if PcVrSession.shared.active { stopWhy = "PC VR started (its change waits until scene mode 0 has gone out)"; return false }
+        guard let screen = GlassesSceneDelegate.screen, let window = GlassesSceneDelegate.glassesWindow else {
+            GlassesControl.shared.setTestRecordShown(false)
+            stopWhy = "the glasses' screen went away"
+            return false
+        }
+        let size = screen.currentMode?.size ?? .zero
+        if !HostRenderTestPlan.isSideBySide(width: Int(size.width), height: Int(size.height)) {
+            GlassesControl.shared.setTestRecordShown(false)
+            stopWhy = "the glasses' screen changed to \(Int(size.width))x\(Int(size.height))"
+            return false
+        }
+        if let w = layerWindow, w !== window {
+            GlassesControl.shared.setTestRecordShown(false)
+            stopWhy = "the glasses' window was made again (the screen re-plugged)"
+            return false
+        }
+        if !GlassesControl.shared.linked {
+            stopWhy = "the control link closed"
+            return false
+        }
+        if state.linksOpened != links {
+            stopWhy = "a new control link opened (the old one closed)"
+            return false
+        }
+        return true
+    }
+
+    // MARK: The record
+
+    /// The fixed record, a copy at x = 0 of each eye's half over the top two rows of the glasses' window, pixel for pixel:
+    /// one image pixel per screen pixel across, nearest filtering, opaque, black and white only, on the window's own
+    /// layer (none of the Space's transforms), over everything.
+    private func drawRecords() -> Bool {
+        guard let screen = GlassesSceneDelegate.screen, let window = GlassesSceneDelegate.glassesWindow, let mode = screen.currentMode else { return false }
+        let record = HostRenderTestPlan.record()
+        let t = HostRenderTestPlan.tangents(eyeWidth: HostRenderTestPlan.pictureWidth / 2, eyeHeight: HostRenderTestPlan.pictureHeight)
+        guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
+            AppLog.line("host render test: the \(record.count) byte record doesn't fit a \(HostRenderTestPlan.pictureWidth / 2) pixel row")
+            return false
+        }
+        // Points to pixels: the screen's mode against the window's width.
+        let pxPerPt = mode.size.width / max(window.bounds.width, 1)
+        let rects = HostRenderTestPlan.rects()
+        let used = HostRenderTestPlan.usedPixels(record)
+        let first = HostRenderTestPlan.hex(record)
+        AppLog.line("host render test: the record: \(record.count) bytes (\(used) pixels of each copy, black after), buffer mode 1, "
+                    + "eyes 0 and 1, GUID named (3DoF), no turn, tangents ±\(t.x) x ±\(t.y), plane 100 km, frame 1; first bytes \(first)")
+        let places = rects.map { $0.description }.joined(separator: " and ")
+        let whole = pxPerPt == pxPerPt.rounded() ? "" : "; not a whole number of pixels a point, so the record may not be pixel exact"
+        AppLog.line("host render test: copies at \(places) (pixels), \(pxPerPt) pixels a point, "
+                    + "window \(Int(window.bounds.width))x\(Int(window.bounds.height)) pt\(whole)")
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for r in rects {
+            let l = CALayer()
+            l.contents = image
+            l.contentsScale = pxPerPt
+            l.contentsGravity = .resize
+            l.magnificationFilter = .nearest
+            l.minificationFilter = .nearest
+            l.isOpaque = true
+            l.allowsEdgeAntialiasing = false
+            l.edgeAntialiasingMask = []
+            l.anchorPoint = .zero
+            l.zPosition = 200_000
+            l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
+            l.frame = CGRect(x: CGFloat(r.x) / pxPerPt, y: CGFloat(r.y) / pxPerPt,
+                             width: CGFloat(r.width) / pxPerPt, height: CGFloat(r.height) / pxPerPt)
+            window.layer.addSublayer(l)
+            layers.append(l)
+        }
+        CATransaction.commit()
+        layerWindow = window
+        recordsDrawn = true
+        GlassesControl.shared.setTestRecordShown(true)
+        return true
+    }
+
+    private func removeRecords() {
+        GlassesControl.shared.setTestRecordShown(false)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for l in layers { l.removeFromSuperlayer() }
+        CATransaction.commit()
+        layers.removeAll()
+        layerWindow = nil
+        recordsDrawn = false
+    }
+
+    /// One row of RGBA pixels as an image one pixel tall; the layer stretches it over both rows.
+    private static func image(_ rgba: [UInt8], width: Int) -> CGImage? {
+        guard let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
+        return CGImage(width: width, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
+                       space: CGColorSpaceCreateDeviceRGB(),
+                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
+                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
+    }
+
+    // MARK: Logging
+
+    private static func show(_ v: Int?) -> String { v.map { "\($0)" } ?? "?" }
+
+    private func screenText() -> String {
+        guard let s = GlassesSceneDelegate.screen else { return "not connected" }
+        let m = s.currentMode?.size ?? .zero
+        return "\(Int(m.width))x\(Int(m.height))"
+    }
+
+    private func logScreen() {
+        guard let s = GlassesSceneDelegate.screen else { return }
+        let m = s.currentMode
+        let overscan: String
+        switch s.overscanCompensation {
+        case .scale: overscan = "scale"
+        case .insetBounds: overscan = "insetBounds"
+        case .none: overscan = "none"
+        @unknown default: overscan = "\(s.overscanCompensation.rawValue)"
+        }
+        let i = s.overscanCompensationInsets
+        let safe = GlassesSceneDelegate.glassesWindow?.safeAreaInsets ?? .zero
+        let size = m?.size ?? .zero
+        let mode = "currentMode \(Int(size.width))x\(Int(size.height)) (pixel aspect \(m?.pixelAspectRatio ?? 0))"
+        let native = "nativeBounds \(Int(s.nativeBounds.width))x\(Int(s.nativeBounds.height))"
+        let points = "bounds \(Int(s.bounds.width))x\(Int(s.bounds.height)) pt, scale \(s.scale), nativeScale \(s.nativeScale)"
+        let rate = "maximumFramesPerSecond \(s.maximumFramesPerSecond)"
+        let insets = "overscanCompensation \(overscan), overscan insets \(i.top) \(i.left) \(i.bottom) \(i.right), "
+            + "window safe area \(safe.top) \(safe.left) \(safe.bottom) \(safe.right)"
+        var notes = ""
+        if s.maximumFramesPerSecond != 60 && s.maximumFramesPerSecond != 72 { notes += "; the glasses read records only at 60 or 72 Hz" }
+        if i != .zero { notes += "; overscan insets not zero: iOS may scale the picture, so the record may not be pixel exact" }
+        AppLog.line("host render test: the glasses' screen: \(mode), \(native), \(points), \(rate), \(insets)\(notes)")
+    }
+
+    // MARK: The end
+
+    private func finish() async {
+        phase = .ending
+        let why = stopWhy ?? "stopped"
+        status = L("Ending: scene mode 0…")
+        GlassesControl.shared.endTest()
+        // Scene mode 0 first, with the record still drawn, as xreal-spatial-desk and Android leave host render; the settings
+        // thread sends it only if scene mode 1 may have been taken, then turns the glasses' log off.
+        let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries), timeoutS: 30)
+        if let off, let r = off.result {
+            AppLog.line("host render test: scene mode 0 answered, result \(r)")
+        } else if off != nil {
+            AppLog.line("host render test: scene mode 0: " + (sceneAsked ? "not answered or not sent; the next control link turns it off if needed" : "not needed"))
+        } else {
+            AppLog.line("host render test: scene mode 0: no answer from the settings thread; the next control link turns it off if needed")
+        }
+        removeRecords()
+        HostRenderLink.shared.stop()
+        GlassesNetLog.shared.watch(nil)
+        for o in observers { NotificationCenter.default.removeObserver(o) }
+        observers.removeAll()
+        // The status lines still on their way to the main queue are taken before the summary.
+        await Task.yield()
+        AppLog.line("host render test: 3D side by side \(confirmed3D ? "was confirmed (10273 read 1)" : "was not confirmed"); the glasses are "
+                    + "left in whatever mode they are in now (screen \(screenText())), no 2D asked; only scene mode and the glasses' log "
+                    + "were put back, and the settings jobs held during the test now run")
+        let summary = HostRenderTestPlan.summary(seen, sceneAnswer: sceneAnswer, sceneSent: sceneAsked, confirmed3D: confirmed3D, why: why)
+        AppLog.line("host render test: done: \(summary)")
+        let result: String
+        if !sceneAsked && !seen.scene1 {
+            result = L("Host render was not tried.")
+        } else if seen.held {
+            result = L("The glasses took host render in 3D (scene 1, tracker 100).")
+        } else if seen.scene1 {
+            result = L("The glasses went to scene 1, but never with their remote tracker.")
+        } else {
+            result = L("No scene 1 seen: the glasses did not take host render.")
+        }
+        let src = seen.srcSizes.isEmpty ? "" : " src " + seen.srcSizes.joined(separator: ", ")
+            + " (" + String(format: L("full size: %@"), HostRenderTestPlan.srcVerdict(seen)) + ")"
+        status = result + " " + String(format: L("Ended: %@."), why) + src
+        running = false
+        phase = .idle
+        endBackground()
+    }
+}

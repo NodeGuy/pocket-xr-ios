@@ -21,6 +21,7 @@ struct JSONFile: FileDocument {
 struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var space = SpaceController.shared
+    @ObservedObject var hostRenderTest = HostRenderTest.shared
     @Environment(\.dismiss) private var dismiss
     @State private var exporting: JSONFile?
     @State private var exportName = ""
@@ -109,6 +110,19 @@ struct SettingsView: View {
                 ToggleRow(symbol: "lock.rotation", title: L("Glasses hold the Space"),
                           subtitle: L("Experimental, XREAL One and 1S: the glasses steady the windows themselves. 2D while on."),
                           isOn: Binding(get: { space.tracking.hostRender }, set: { space.setHostRender($0) }))
+                    .disabled(hostRenderTest.running)
+                CardDivider()
+                // A diagnostic (HostRenderTest): one press tries host render in 3D side by side and logs what the glasses say.
+                RowButton(symbol: "testtube.2",
+                          title: hostRenderTest.running ? L("Stop the host render test") : L("Host render test (3D, 60 s)")) {
+                    hostRenderTest.press()
+                }
+                if !hostRenderTest.status.isEmpty {
+                    Text(hostRenderTest.status)
+                        .font(.footnote).foregroundStyle(Theme.ink2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 4)
+                }
             }
             .themedCard(padding: 14)
             VStack(spacing: 6) {

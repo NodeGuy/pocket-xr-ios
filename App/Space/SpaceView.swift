@@ -30,7 +30,8 @@ final class SpaceView: UIView {
     /// The vertical field the Space is drawn with: in host render the One's real one (the record must say what was
     /// drawn, and the glasses place the picture by it), else fovYDeg.
     private var drawFovYDeg: Double {
-        guard hostRenderDrawn else { return fovYDeg }
+        // The host render test's fixed record says the same field for each eye's half (HostRenderTestPlan.tangents).
+        guard hostRenderDrawn || HostRenderTest.shared.recordsDrawn else { return fovYDeg }
         return GlassesOptics.hostRenderFovYDeg(width: Double(eye.bounds.width), height: Double(eye.bounds.height))
     }
     /// Steady mode: one wide picture across the whole display (Ultrawide's 3840 x 1080 is one canvas, not two eyes;

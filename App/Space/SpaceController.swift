@@ -215,6 +215,17 @@ final class SpaceController: ObservableObject {
         GlassesControl.shared.setSceneMode(false)
         AppLog.line("host render: off, the glasses' display is gone")
     }
+    /// The host render test is starting: "Glasses hold the Space" is switched off and, if it was running, its pose
+    /// stream stops and scene mode 0 is queued now, before the test holds other settings jobs, so the glasses leave
+    /// scene mode 1 before the test asks for 3D (review N1).
+    func hostRenderOffForTest() {
+        if tracking.hostRender { setHostRender(false) }
+        guard hostRenderWasActive else { return }
+        hostRenderWasActive = false
+        HostRenderLink.shared.stop()
+        GlassesControl.shared.setSceneMode(false)
+        AppLog.line("host render: off, for the host render test (scene mode 0 queued before the test's steps)")
+    }
     private var hostRenderWasActive = false
     private var hostRenderStatsAt = 0.0
 
@@ -272,6 +283,10 @@ final class SpaceController: ObservableObject {
         }
         if flatDrawn {
             // The glasses hold the canvas, or Desktop mode draws a flat desktop: the app draws head locked.
+            head = .identity
+        } else if HostRenderTest.shared.recordsDrawn {
+            // The host render test's record says no turn: the Space is drawn from straight ahead, and glasses that take
+            // host render turn it to the head themselves, so the windows stay put in the room.
             head = .identity
         } else if headTracked {
             let before = head
@@ -615,6 +630,12 @@ final class SpaceController: ObservableObject {
 
     /// Host render on or off (experimental, the One family).
     func setHostRender(_ on: Bool) {
+        if on, HostRenderTest.shared.running {
+            // The two never run together; the switch stays off until the test has ended.
+            AppLog.line("space: host render stays off while the host render test runs")
+            objectWillChange.send()
+            return
+        }
         tracking.hostRender = on
         AppLog.line("space: host render \(on ? "on" : "off") in Settings")
         changed()

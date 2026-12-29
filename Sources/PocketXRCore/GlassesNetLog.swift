@@ -37,6 +37,13 @@ public final class GlassesNetLog: @unchecked Sendable {
 
     private var peer = ""
     private var bound = ""
+    private var watcher: (@Sendable (String) -> Void)?
+
+    /// Every kept line (keeps) as it comes, on a reader's thread, even past the log's 20 a second: the host render test
+    /// reads the glasses' status from them. nil for none.
+    public func watch(_ w: (@Sendable (String) -> Void)?) {
+        lock.lock(); watcher = w; lock.unlock()
+    }
     private static let maxConnections = 8
 
     /// Listens on [port] at the phone's address on the glasses' link [local] only (not Wi-Fi), taking connections from
@@ -145,7 +152,12 @@ public final class GlassesNetLog: @unchecked Sendable {
                 let line = String(decoding: buf[..<nl], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 buf.removeSubrange(...nl)
                 lines += 1
-                if (lines == 1 || Self.keeps(line)) && allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
+                let kept = Self.keeps(line)
+                if (lines == 1 || kept) && allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
+                if kept {
+                    lock.lock(); let w = watcher; lock.unlock()
+                    w?(line)
+                }
             }
             if buf.count > 1 << 16 { buf.removeAll() } // no line ends: not a log
         }
