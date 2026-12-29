@@ -82,6 +82,8 @@ final class SpaceController: ObservableObject {
     private var previewContainer: UIView?
 
     private init() {
+        // The picked glasses' view from the start, so the first launcher and a saved desktop are fitted to it.
+        view.field = GlassesChoice.field
         load()
         for w in space.windows { makeHost(w) }
         view.sync(hosts: hosts)
@@ -560,12 +562,10 @@ final class SpaceController: ObservableObject {
         changed()
     }
 
-    /// The Space's field of view for the glasses picked (GlassesChoice.fovYDeg), logged when it changes.
+    /// The Space's view for the glasses picked (GlassesChoice.field); the view logs it when it changes.
     func useGlassesFov() {
-        let fov = GlassesChoice.fovYDeg
-        guard view.fovYDeg != fov else { return }
-        view.fovYDeg = fov
-        AppLog.line(String(format: "space: field of view %.1f deg tall, for the %@", fov, GlassesChoice.model))
+        view.field = GlassesChoice.field
+        view.logField()
     }
 
     func setFollow(_ on: Bool) {

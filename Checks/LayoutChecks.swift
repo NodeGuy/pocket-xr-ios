@@ -254,4 +254,23 @@ func layoutChecks() {
     check(!GlassesOptics.isSideBySide(width: 1920, height: 1080), "1920 x 1080 is not")
     check(!GlassesOptics.isSideBySide(width: 3440, height: 1440), "a 21:9 ultrawide is not")
     check(!GlassesOptics.isSideBySide(width: 3840, height: 0), "no height is not")
+
+    // A picture's field by its own shape (Android: tan per pixel times the picture's rows). The One's 50 degrees:
+    let oneScale = GlassesOptics.tanPerPx(diagonalDeg: 50)
+    func tall(_ w: Double, _ h: Double) -> Double { GlassesOptics.fovYDeg(tanPerPx: oneScale, width: w, height: h) }
+    check(near(tall(1920, 1080), vertical(50), 1e-9), "a 1920 x 1080 picture: the diagonal's own 25.75 degrees")
+    check(near(tall(1920, 1200), 28.505, 0.01), "the 1S's 1920 x 1200 picture is taller: 28.5 degrees")
+    check(near(2 * atan(tan(tall(1920, 1200) * Double.pi / 360) * 1.6) * 180 / Double.pi,
+               2 * atan(tan(tall(1920, 1080) * Double.pi / 360) * 16 / 9) * 180 / Double.pi, 1e-9), "and as wide: 44.2 degrees both")
+    check(near(tall(2560, 1440), tall(1920, 1080), 1e-9) && near(tall(1280, 720), tall(1920, 1080), 1e-9), "a scaled 16:9 mode shows the same view")
+    check(near(tall(406, 228.375), tall(1920, 1080), 1e-9), "points or pixels: the phone's 16:9 preview shows the same view")
+    check(near(tall(1600, 1200), tall(1920, 1200), 1e-9) && near(tall(1080, 1920), tall(1920, 1200), 1e-9), "nothing is taller than the screen")
+    check(near(tall(3840, 1080), tall(1920, 1080), 1e-9), "Ultrawide's 3840 x 1080 canvas keeps the screen's scale")
+    check(near(tall(2560, 1080), tall(1920, 1080), 1e-9) && near(tall(3440, 1440), tall(1920, 1080), 1e-9), "so does a 21:9 picture")
+    check(tall(1920, 1100) > tall(1920, 1080) && tall(1920, 1100) < tall(1920, 1200), "between 16:9 and 16:10 the height follows the rows")
+    check(near(tall(0, 0), tall(1920, 1080), 1e-9) && near(tall(1920, 0), tall(1920, 1080), 1e-9), "no size yet: a 16:9 picture's")
+    check(GlassesOptics.Field.vertical(38).fovYDeg(width: 1920, height: 1200) == 38 && GlassesOptics.Field.vertical(38).fovYDeg(width: 3840, height: 1080) == 38,
+          "the Aura's measured 38 whatever the picture")
+    check(near(GlassesOptics.Field.scale(oneScale).fovYDeg(width: 1920, height: 1200), tall(1920, 1200), 1e-12), "a scale follows the picture")
+    check(near(GlassesOptics.fovYDeg(tanPerPx: GlassesOptics.tanPerPx(diagonalDeg: 57), width: 1920, height: 1080), vertical(57), 1e-9), "One Pro: 57 degrees diagonal as a scale")
 }

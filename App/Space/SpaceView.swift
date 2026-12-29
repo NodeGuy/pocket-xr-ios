@@ -11,8 +11,20 @@ import UIKit
 /// at its own distance, the pointer at its, the wallpaper far away. The back (wallpaper, Desktop's screen), each
 /// window, and the front (dock, pointer, notices) are separate replicators, drawn in that order.
 final class SpaceView: UIView {
-    /// The glasses' vertical field of view; the phone's preview uses the same so it shows what the glasses would.
-    var fovYDeg = GlassesOptics.auraFovYDeg
+    /// The glasses' view (GlassesChoice.field); the phone's preview uses the same so it shows what the glasses would.
+    var field = GlassesOptics.Field.vertical(GlassesOptics.auraFovYDeg)
+    /// The vertical field of view of the picture, degrees (one eye's, side by side): by the picture's own shape, so a
+    /// 1920 x 1200 picture is taller than a 1920 x 1080 one on the same glasses.
+    var fovYDeg: Double { field.fovYDeg(width: Double(eye.bounds.width), height: Double(eye.bounds.height)) }
+    private var fieldLogged = ""
+
+    /// Says the picture's field of view in the log, when the glasses picked or the picture's shape change it.
+    func logField() {
+        let b = eye.bounds
+        guard b.width > 0, b.height > 0 else { return }
+        let line = String(format: "space: field of view %.1f deg tall for a %dx%d picture, for the %@", fovYDeg, Int(b.width), Int(b.height), GlassesChoice.model)
+        if line != fieldLogged { fieldLogged = line; AppLog.line(line) }
+    }
     /// Steady mode: one wide picture across the whole display (Ultrawide's 3840 x 1080 is one canvas, not two eyes;
     /// learnt on the Mac, 16 Nov 2026).
     var steady = false {
@@ -223,6 +235,7 @@ final class SpaceView: UIView {
         desktopPanel.center = dock.center
         wallpaper.contentsScale = window?.screen.scale ?? 1
         if !noticeLabel.isHidden { layoutNotice() }
+        logField()
     }
 
     override func didMoveToWindow() {

@@ -46,17 +46,19 @@ enum GlassesChoice {
     static var axes: HeadFusion.Axes { oneFamily.contains(model) ? .one : .aura }
     static var picked: Bool { UserDefaults.standard.bool(forKey: pickedKey) }
 
-    /// The glasses' vertical field of view for the Space, degrees, by the pick: the Aura's measured 38, else the
-    /// published diagonal the core uses for the model (GlassesOptics: One Pro and Pro+ 57, Air 46, the One, 1S and
-    /// anything else 50). iOS can't read the glasses' model, so until this the Space was drawn at the Aura's 38 on every
-    /// pair: on a One or 1S (about 26 degrees tall) a head-tracked window then turned less than the head and slid with it.
-    static var fovYDeg: Double {
+    /// The glasses' view for the Space, by the pick. iOS can't read the glasses' model, so until this the Space was drawn
+    /// at the Aura's 38 degrees on every pair: on a One or 1S (about 26 degrees tall) a head-tracked window then turned
+    /// less than the head and slid with it. The Aura keeps its measured 38. Every other pick gives the scale of its
+    /// screen, from the published diagonal the core uses for the model (GlassesOptics: One Pro and Pro+ 57, Air 46, the
+    /// One, 1S and anything else 50), and each picture's field follows from its own shape as on Android: the same
+    /// 1S is 25.8 degrees tall in 3D (1920 x 1080 an eye) and 28.5 in its own 2D mode (1920 x 1200).
+    static var field: GlassesOptics.Field {
         switch model {
-        case "aura": return GlassesOptics.auraFovYDeg
-        case "onepro", "oneproplus": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.oneProDiagonalDeg)
-        case "one": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.oneDiagonalDeg)
-        case "air": return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.airDiagonalDeg)
-        default: return GlassesOptics.fovYDeg(diagonalDeg: GlassesOptics.unknownDiagonalDeg)
+        case "aura": return .vertical(GlassesOptics.auraFovYDeg)
+        case "onepro", "oneproplus": return .scale(GlassesOptics.tanPerPx(diagonalDeg: GlassesOptics.oneProDiagonalDeg))
+        case "one": return .scale(GlassesOptics.tanPerPx(diagonalDeg: GlassesOptics.oneDiagonalDeg))
+        case "air": return .scale(GlassesOptics.tanPerPx(diagonalDeg: GlassesOptics.airDiagonalDeg))
+        default: return .scale(GlassesOptics.tanPerPx(diagonalDeg: GlassesOptics.unknownDiagonalDeg))
         }
     }
 
