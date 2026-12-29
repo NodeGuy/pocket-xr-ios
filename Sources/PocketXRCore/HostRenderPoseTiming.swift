@@ -59,9 +59,12 @@ public enum PoseTiming {
         /// true, every frame drawn from the predicted head pose, the record carrying that pose, the time it was
         /// predicted for and a frame number counting up.
         public var perFrame = false
+        /// The frame's details sent over the network (frame info, render message 102) each frame, with only a small
+        /// record (the frame number) in the picture; else the full record in the picture.
+        public var frameInfo = false
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
-                    rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false) {
+                    rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -69,6 +72,7 @@ public enum PoseTiming {
             self.rateWindowMs = rateWindowMs
             self.fadeTinyTurns = fadeTinyTurns
             self.perFrame = perFrame
+            self.frameInfo = frameInfo
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -85,7 +89,8 @@ public enum PoseTiming {
         public var description: String {
             "lead \(leadMs) ms, rate \(rateWindowMs > 0 ? "fitted over \(rateWindowMs) ms" : "the sample's gyro")"
                 + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
-                + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame" : "fixed")"
+                + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame" : "fixed"), "
+                + "details \(frameInfo ? "over the network" : "in the picture")"
         }
     }
 

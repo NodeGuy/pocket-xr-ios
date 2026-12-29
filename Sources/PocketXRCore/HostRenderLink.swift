@@ -19,6 +19,8 @@ public final class HostRenderLink: @unchecked Sendable {
     private var fd: Int32 = -1
     private var sent = 0
     private var failed = 0
+    private var infoSent = 0
+    private var infoFailed = 0
     private var lastSentAt: Double = 0
     private var lastDeviceNs: UInt64 = 0
     /// The host render test's pose timing (PoseTiming); the baseline sends exactly what this always has.
@@ -158,6 +160,27 @@ public final class HostRenderLink: @unchecked Sendable {
         if n == frame.count { return true }
         if n >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK) { shutdown(fd, SHUT_RDWR) }
         return false
+    }
+
+    /// Frame info (HostRender.frameInfo) for the host render test, on the poses' connection, never waiting. False if
+    /// not streaming or not sent whole (nothing sent leaves the stream whole; part of it closes the connection).
+    public func sendFrameInfo(_ frame: [UInt8]) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard wanted, fd >= 0 else { infoFailed += 1; return false }
+        let n = frame.withUnsafeBytes { Darwin.send(fd, $0.baseAddress, frame.count, MSG_DONTWAIT) }
+        if n == frame.count { infoSent += 1; return true }
+        infoFailed += 1
+        if n >= 0 || (errno != EAGAIN && errno != EWOULDBLOCK) { shutdown(fd, SHUT_RDWR) }
+        return false
+    }
+
+    /// Frame info messages sent and not sent since the last call.
+    public func takeFrameInfoStats() -> (sent: Int, failed: Int) {
+        lock.lock(); defer { lock.unlock() }
+        let out = (infoSent, infoFailed)
+        infoSent = 0
+        infoFailed = 0
+        return out
     }
 
     /// One went out in the last 0.1 s.

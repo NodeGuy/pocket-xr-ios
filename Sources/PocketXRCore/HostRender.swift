@@ -33,6 +33,13 @@ public enum HostRender {
     /// Render message 205, glasses mode 2 (LSR, the late warp), as XREAL's software sends it.
     static let setGlassesMode = 205
     static let lsr: UInt8 = 2
+    /// Render message 102, frame info: a frame's details sent over the network instead of drawn in it, as XREAL's SDK
+    /// and RealWarp send it (both seen in recordings on a Mac, Dec 2026).
+    static let frameInfoMessage = 102
+    /// The small record that goes in the picture instead of the full one when frame info is sent: framed like the full
+    /// record with its own magic (read from XREAL's SDK, not seen on the wire: it is in the pixels).
+    static let simpleMagic: UInt32 = 0x7B63_0EBB
+    static let simpleMagicLow: UInt32 = 0xB8D4_7410
 
     /// The record's rows, the same row in both.
     public static let recordRows = 2
@@ -119,17 +126,49 @@ public enum HostRender {
     /// out, so [eyes] 1 gives exactly the one picture record.
     public static func record(_ q: Quat, tanX: Float, tanY: Float, poseNs: UInt64, frame: UInt64, named: Bool,
                               eyes: Int = 1) -> [UInt8] {
-        let pose = transform(q)
-        let fov = ControlWire.pbFloat(1, -tanX) + ControlWire.pbFloat(2, tanX) + ControlWire.pbFloat(3, tanY) + ControlWire.pbFloat(4, -tanY)
-        let point = ControlWire.pbFloat(3, -planeFarM)
-        let normal = ControlWire.pbFloat(3, 1)
-        let eye = ControlWire.pbMessage(2, pose) + ControlWire.pbMessage(3, fov) + ControlWire.pbMessage(4, point) + ControlWire.pbMessage(5, normal)
         let stereo = eyes == 2
         var body = pbVarint(3, warpPlane) + pbVarint(6, stereo ? sideBySide : 0) + pbVarint(7, poseNs)
         if named { body += pbVarint(4, guidHigh) + pbVarint(5, definition3DoF) }
-        for i in 0..<(stereo ? 2 : 1) { body += ControlWire.pbMessage(8, pbVarint(1, UInt64(i)) + eye) }
+        for i in 0..<(stereo ? 2 : 1) { body += ControlWire.pbMessage(8, eyeEntry(i, q, tanX: tanX, tanY: tanY)) }
         body += pbVarint(9, frame)
         return le32(magic) + be32(UInt32(body.count)) + le32(magicLow) + body
+    }
+
+    /// One eye's entry, the same in the record (field 8) and in frame info (field 11): its number (0 left out), the pose
+    /// [q] (no position), the signed half angle tangents, the plane far away (a point on it and its normal).
+    static func eyeEntry(_ i: Int, _ q: Quat, tanX: Float, tanY: Float) -> [UInt8] {
+        let fov = ControlWire.pbFloat(1, -tanX) + ControlWire.pbFloat(2, tanX) + ControlWire.pbFloat(3, tanY) + ControlWire.pbFloat(4, -tanY)
+        let point = ControlWire.pbFloat(3, -planeFarM)
+        let normal = ControlWire.pbFloat(3, 1)
+        return pbVarint(1, UInt64(i)) + ControlWire.pbMessage(2, transform(q)) + ControlWire.pbMessage(3, fov)
+            + ControlWire.pbMessage(4, point) + ControlWire.pbMessage(5, normal)
+    }
+
+    // MARK: frame details over the network
+
+    /// Frame info (render message 102 in a device message, category 32) for side by side frame number [frame]: the
+    /// pose [q] it was drawn from, each eye's tangents [tanX] x [tanY], in the layout XREAL's SDK and RealWarp send:
+    /// 3 frame number, 4 warp mode 2, 5 and 6 the pose stream's GUID, 7 buffer mode 1, 8 [poseNs] the time the pose is
+    /// for on the glasses' clock, 9 [poseHostNs] the same time on the host's clock, 10 [dataNs] the newest sensor time
+    /// (glasses' clock), 11 an entry per eye (as the record's), 12 [dataNs] again, 13 [clockOffsetNs] the glasses'
+    /// clock minus the host's (RealWarp's is constant through a session and matches 8 minus 9; the meanings of 9, 12 and
+    /// 13 are read from values, not documented). It must reach the glasses before the frame that names [frame].
+    public static func frameInfo(_ q: Quat, tanX: Float, tanY: Float, frame: UInt64, poseNs: UInt64, poseHostNs: UInt64,
+                                 dataNs: UInt64, clockOffsetNs: Int64) -> [UInt8] {
+        var body = pbVarint(3, frame) + pbVarint(4, warpPlane) + pbVarint(5, guidHigh) + pbVarint(6, definition3DoF)
+            + pbVarint(7, sideBySide) + pbVarint(8, poseNs) + pbVarint(9, poseHostNs) + pbVarint(10, dataNs)
+        for i in 0..<2 { body += ControlWire.pbMessage(11, eyeEntry(i, q, tanX: tanX, tanY: tanY)) }
+        body += pbVarint(12, dataNs) + pbVarint(13, UInt64(bitPattern: clockOffsetNs))
+        let inner = ControlWire.header(frameInfoMessage, body.count) + body
+        return device(category: rendering, description: "", message: inner)
+    }
+
+    /// The small record drawn in the picture while frame info carries the rest: the frame number [frame] (which frame
+    /// info to use) and a time [timeNs]; framed as the full record with its own magic. Drawn once, at the top left of
+    /// the left eye's half.
+    public static func simpleRecord(frame: UInt64, timeNs: UInt64) -> [UInt8] {
+        let body = pbVarint(3, frame) + pbVarint(4, timeNs)
+        return le32(simpleMagic) + be32(UInt32(body.count)) + le32(simpleMagicLow) + body
     }
 
     /// [payload] as one RGBA row [width] pixels wide, black after it: 9 pixels a byte, bit 0 leftmost, white for a one,

@@ -187,6 +187,11 @@ struct SettingsView: View {
                 Text(L("Drawn per frame")).tag(true)
             }
             .pickerStyle(.segmented)
+            Picker(L("Frame details"), selection: Binding(get: { t.frameInfo }, set: { v in edit { $0.frameInfo = v } })) {
+                Text(L("In the picture")).tag(false)
+                Text(L("Over the network")).tag(true)
+            }
+            .pickerStyle(.segmented)
         }
         .padding(.vertical, 6)
     }

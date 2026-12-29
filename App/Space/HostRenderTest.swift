@@ -54,10 +54,16 @@ final class HostRenderTest: ObservableObject {
     private var perFrameFailed = false
     /// The per-frame records' frame number, counting up from 1 each run.
     private var frameNumber: UInt64 = 0
-    /// What the layers show now: the fixed record (true) or a frame's own.
-    private var showingFixed = true
+    /// What the layers show now: the fixed record, a frame's own full record, or the small record with frame info sent.
+    private enum Shown { case fixed, frame, network }
+    private var shown = Shown.fixed
     private var fixedImage: CGImage?
-    private var perFrameSaid = false
+    private var blankImage: CGImage?
+    private var infoFailSaid = false
+    /// The glasses left host render while frame details went over the network: the full record for the rest of the run.
+    private var networkLost = false
+    /// The glasses' clock minus the host's, taken at the run's first frame info.
+    private var clockOffset: Int64?
 
     /// The test's pose stream is running (its timing applied).
     private var streaming = false
@@ -275,6 +281,7 @@ final class HostRenderTest: ObservableObject {
         HostRenderLink.shared.start()
         _ = HostRenderLink.shared.takeStats()
         _ = HostRenderLink.shared.takeTiming()
+        _ = HostRenderLink.shared.takeFrameInfoStats()
         timingAt = ProcessInfo.processInfo.systemUptime
         AppLog.line("host render test: pose timing \(timing)")
         guard await watch(HostRenderTestPlan.recordsBeforeSceneS, { _ in L("Drawing the record…") }) else { return }
@@ -306,10 +313,12 @@ final class HostRenderTest: ObservableObject {
             if now - statsAt >= 10 {
                 let p = HostRenderLink.shared.takeStats()
                 let t = HostRenderLink.shared.takeTiming()
+                let fi = HostRenderLink.shared.takeFrameInfoStats()
                 let since = now - self.timingAt
                 self.timingAt = now
                 AppLog.line(String(format: "host render test: poses at %.0f s: ", now - holdStart) + t.stats.line(seconds: since, options: t.options)
-                            + String(format: "; %ld not sent", p.failed))
+                            + String(format: "; %ld not sent", p.failed)
+                            + (fi.sent + fi.failed > 0 ? String(format: "; frame info %ld sent, %ld not", fi.sent, fi.failed) : ""))
                 statsAt = now
             }
             let scene = self.seen.held ? L("held (scene 1, tracker 100)") : self.seen.scene1 ? L("scene 1 seen") : L("no scene 1 yet")
@@ -456,10 +465,12 @@ final class HostRenderTest: ObservableObject {
         CATransaction.commit()
         layerWindow = window
         fixedImage = image
-        showingFixed = true
+        shown = .fixed
         frameNumber = 0
         perFrameFailed = false
-        perFrameSaid = false
+        infoFailSaid = false
+        networkLost = false
+        clockOffset = nil
         recordsDrawn = true
         GlassesControl.shared.setTestRecordShown(true)
         return true
@@ -469,36 +480,110 @@ final class HostRenderTest: ObservableObject {
     /// straight ahead, or flat, so the fixed record, no turn) and [target] the host time it was predicted for. The
     /// frame's own record goes on both layers; the fixed one is put back as soon as frames stop being drawn per frame.
     func placeRecords(head: Quat?, target: Double) {
-        guard recordsDrawn, !layers.isEmpty else { return }
+        guard recordsDrawn, layers.count == 2 else { return }
+        // Over the network only once host render holds: the glasses are known to enter it from the full record, not
+        // yet from the small one.
+        if shown == .network, !seen.holdingNow, !networkLost {
+            networkLost = true
+            AppLog.line("host render test: the glasses left host render with frame details over the network (the small record "
+                        + "or frame info not taken); the full record for the rest of this run")
+        }
+        if timing.frameInfo, seen.holdingNow, !networkLost, phase != .ending,
+           sendFrameDetails(head: head, target: target) { return }
+        if shown == .network {
+            // Leaving network mode: the full record back on both eyes now, even if this frame stays straight ahead.
+            showFixed(nil)
+            if head == nil { AppLog.line("host render test: frame details back in the picture (the fixed record)") }
+        }
         guard let head else {
-            if !showingFixed, let image = fixedImage {
-                for l in layers { l.contents = image }
-                showingFixed = true
-                AppLog.line("host render test: frames drawn straight ahead again, the fixed record back")
-            }
+            showFixed("frames drawn straight ahead again, the fixed record back")
             return
         }
         let s = HostRenderLink.shared.newestSample
         let poseNs = HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s?.hostTime ?? .nan, sampleDeviceNs: s?.deviceNs ?? 0)
-        frameNumber &+= 1
-        if frameNumber == 0 { frameNumber = 1 }
-        let record = HostRenderTestPlan.frameRecord(head: head, poseNs: poseNs, frame: frameNumber)
+        let frame = nextFrame()
+        let record = HostRenderTestPlan.frameRecord(head: head, poseNs: poseNs, frame: frame)
         guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
             perFrameFailed = true
             AppLog.line("host render test: a \(record.count) byte frame record doesn't fit a \(HostRenderTestPlan.pictureWidth / 2) "
                         + "pixel row; the fixed record from now on (this one frame drawn turned)")
-            if let image = fixedImage { for l in layers { l.contents = image } }
-            showingFixed = true
+            showFixed(nil)
             return
         }
         for l in layers { l.contents = image }
-        if showingFixed || !perFrameSaid {
-            perFrameSaid = true
+        if shown != .frame {
             let ahead = s.map { String(format: "%.1f", (target - $0.hostTime) * 1000) } ?? "?"
-            AppLog.line("host render test: frames drawn per frame from the predicted head; frame \(frameNumber)'s record \(record.count) "
-                        + "bytes, pose time \(poseNs) ns on the glasses' clock (\(ahead) ms past the newest sample)")
+            AppLog.line("host render test: frames drawn per frame from the predicted head, the full record in the picture; frame "
+                        + "\(frame)'s record \(record.count) bytes, pose time \(poseNs) ns on the glasses' clock "
+                        + "(\(ahead) ms past the newest sample)")
         }
-        showingFixed = false
+        shown = .frame
+    }
+
+    /// Frame details over the network (PoseTiming.Options.frameInfo): frame info sent first, then this frame's small
+    /// record (its number) drawn at the top left of the left eye and the right eye's rows black. False when frame info
+    /// couldn't be sent (or the small record not drawn): the caller then draws the full record for this frame, so no
+    /// frame names details the glasses never got.
+    private func sendFrameDetails(head: Quat?, target: Double) -> Bool {
+        guard let s = HostRenderLink.shared.newestSample, s.deviceNs != 0 else { return false }
+        let q = head ?? .identity
+        // Drawn per frame: the time the pose was predicted for; straight ahead (no turn): the newest sensor time.
+        let poseNs = head == nil ? s.deviceNs : HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s.hostTime, sampleDeviceNs: s.deviceNs)
+        guard poseNs != 0 else { return false }
+        let hostPoseS = head == nil ? s.hostTime : target
+        // Never frame 1 over the network: the fixed full record the glasses read until now is frame 1.
+        if frameNumber < 1 { frameNumber = 1 }
+        let frame = nextFrame()
+        let simple = HostRender.simpleRecord(frame: frame, timeNs: poseNs)
+        let width = HostRenderTestPlan.pictureWidth / 2
+        guard let row = HostRenderTestPlan.eyeRow(simple), let image = Self.image(row, width: width),
+              let black = blankImage ?? Self.image(Self.blackRow(width), width: width) else { return false }
+        blankImage = black
+        let t = HostRenderTestPlan.tangents(eyeWidth: width, eyeHeight: HostRenderTestPlan.pictureHeight)
+        // The clock offset once per run (RealWarp's is constant through a session).
+        let offset = clockOffset ?? (Int64(bitPattern: s.deviceNs) &- Int64(s.hostTime * 1e9))
+        clockOffset = offset
+        let info = HostRender.frameInfo(q, tanX: t.x, tanY: t.y, frame: frame, poseNs: poseNs,
+                                        poseHostNs: UInt64(max(0, hostPoseS * 1e9)), dataNs: s.deviceNs, clockOffsetNs: offset)
+        guard HostRenderLink.shared.sendFrameInfo(info) else {
+            if !infoFailSaid {
+                infoFailSaid = true
+                AppLog.line("host render test: frame info for frame \(frame) not sent; that frame gets the full record (said once)")
+            }
+            return false
+        }
+        layers[0].contents = image
+        layers[1].contents = black
+        if shown != .network {
+            AppLog.line("host render test: frame details over the network: frame info (\(info.count) bytes) before each frame, "
+                        + "a \(simple.count) byte record in the picture (\(HostRenderTestPlan.usedPixels(simple)) pixels of the left eye's "
+                        + "top rows); frame \(frame), \(head == nil ? "drawn straight ahead" : "drawn per frame"), pose time \(poseNs) ns, "
+                        + "clock offset \(offset) ns")
+        }
+        shown = .network
+        return true
+    }
+
+    /// The next frame number, counting up from 1 each run (0 skipped).
+    private func nextFrame() -> UInt64 {
+        frameNumber &+= 1
+        if frameNumber == 0 { frameNumber = 1 }
+        return frameNumber
+    }
+
+    /// The fixed record back on both layers, if anything else is shown; [why] logged if given.
+    private func showFixed(_ why: String?) {
+        guard shown != .fixed, let image = fixedImage else { return }
+        for l in layers { l.contents = image }
+        shown = .fixed
+        if let why { AppLog.line("host render test: \(why)") }
+    }
+
+    /// A black opaque row [width] pixels wide (no record: the right eye's rows while frame info is sent).
+    private static func blackRow(_ width: Int) -> [UInt8] {
+        var out = [UInt8](repeating: 0, count: width * 4)
+        for i in 0..<width { out[i * 4 + 3] = 255 }
+        return out
     }
 
     private func removeRecords() {
@@ -510,7 +595,7 @@ final class HostRenderTest: ObservableObject {
         layers.removeAll()
         layerWindow = nil
         fixedImage = nil
-        showingFixed = true
+        shown = .fixed
         recordsDrawn = false
     }
 
@@ -580,6 +665,8 @@ final class HostRenderTest: ObservableObject {
             let t = HostRenderLink.shared.takeTiming()
             let since = ProcessInfo.processInfo.systemUptime - timingAt
             if t.stats.sends > 0 { AppLog.line("host render test: poses, last window: " + t.stats.line(seconds: since, options: t.options)) }
+            let fi = HostRenderLink.shared.takeFrameInfoStats()
+            if fi.sent + fi.failed > 0 { AppLog.line("host render test: frame info, last window: \(fi.sent) sent, \(fi.failed) not") }
         }
         HostRenderLink.shared.stop()
         // The pose stream back as it always was, for "Glasses hold the Space".

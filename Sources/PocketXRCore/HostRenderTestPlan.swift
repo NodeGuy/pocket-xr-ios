@@ -169,6 +169,9 @@ public enum HostRenderTestPlan {
         public var scene1 = false
         /// A status line said scene 1 with tracker 100: host render held.
         public var held = false
+        /// The newest status line said scene 1 with tracker 100 (held now); any other status line, or a scene change
+        /// to another mode, clears it.
+        public var holdingNow = false
         /// The parts of each frame the glasses read (`src`), each once, in the order seen.
         public var srcSizes = [String]()
         public var fps = [String]()
@@ -178,9 +181,12 @@ public enum HostRenderTestPlan {
         public init() {}
 
         public mutating func take(_ line: String) {
-            if HostRenderTestPlan.sceneChange(line) == 1 { scene1 = true }
+            if let change = HostRenderTestPlan.sceneChange(line) {
+                if change == 1 { scene1 = true } else { holdingNow = false }
+            }
             guard let s = HostRenderTestPlan.status(line) else { return }
             statusLines += 1
+            holdingNow = s.scene == 1 && s.percep == 100
             if s.scene == 1 {
                 scene1 = true
                 if s.percep == 100 { held = true }
