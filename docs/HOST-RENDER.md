@@ -98,13 +98,54 @@ still appear every ~17 s.
 - Better but fast flicks still soft: expected; the phone's guess can't foresee a change of turn rate. That is where
   scene mode 0 comes in.
 
-## Next: scene mode 0
+## Scene mode 0: investigated, not a way forward
 
-XREAL's own SDK sets scene mode 0, draws each frame from a head pose about 75 ms ahead taken from the glasses' own
-tracking, and tells the glasses which pose each frame was drawn with (a simpler record plus a separate frame-info
-message). If the glasses then correct each frame from that pose to their own freshest one at scanout, it would be as
-solid as Steady mode, fast flicks included. A full investigation of scene mode 0 is under way; its findings will go
-here.
+We hoped XREAL's SDK used a better path: the glasses keeping their own tracker and correcting each app frame from
+the pose it was drawn with to their own freshest pose at scanout. Reading the glasses' compositor and the SDK (pose
+path only), that path does not exist:
+
+- **Scene 0 is the glasses' own virtual screen** (the SDK calls it "space screen"): the incoming picture shown flat
+  and moved by the glasses' own tracker. The compositor does not read the per-frame record at all in scene 0.
+- **Scene 1 is the only mode that warps from a per-frame pose**, and the compositor enters it by itself whenever a
+  frame carries a valid record. On doing so it sets perception type 100, the remote tracker fed only by the phone's
+  poses. So the warp is always from the frame's pose to the latest pose the phone sent, never to the glasses' own
+  tracker.
+- **A frame whose record fails to decode drops the glasses to scene 0** (and possibly back to their normal mode).
+- **The SDK's "scene mode 0" call is only a reset** sent once at start. It never sends scene mode 1; the records do
+  that. The SDK does what we do: draws from a pose predicted 75 ms ahead (One-series glasses) and lets the glasses
+  warp against poses streamed from the phone, with head tracking done on the phone. No stream of the glasses' own
+  tracker pose to the phone was found.
+
+So with this firmware **the phone's prediction is the only lever** for fast-motion error: the poses streamed to the
+remote tracker must be predicted to the moment each block is displayed. Build 11 tests exactly that.
+
+### The SDK's other record format (optional, no latency gain)
+
+The SDK carries the frame metadata differently, still in scene 1 against the remote tracker. It only shrinks what is
+drawn in the picture:
+
+- **Simple record in the frame:** magic 0x7B630EBB (LE), body length (u32 BE), 0xB8D47410 (LE), then a protobuf
+  with field 3 = frame number and field 4 = a timestamp. Same 9-pixels-per-byte encoding as our full record, drawn
+  once at the top left of the left eye.
+- **FrameMetaInfo, sent separately:** render message 102 (same family as 205, the glasses mode message; the outer
+  envelope is inferred, not seen). Fields: 3 frame number, 4 warp mode, 5 and 6 pose GUID high and low, 7 buffer mode
+  (1 = side by side), 8 pose time, 10 data device time (the glasses warn if it is over 24 ms old on arrival), 11 the
+  per-eye entries (same layout as our full record's), and 9, 12, 13 unknown.
+- It must arrive **before** its frame: the glasses look it up by frame number and reject the frame (dropping to scene
+  0) if it is missing, or if the buffer mode and number of per-eye entries do not match.
+
+Not worth switching: no latency benefit, a new way to fail (late metadata means flicker between modes), and fields
+9, 12 and 13 would be guesses. Our full in-picture record has none of these problems. Settling the unknowns would
+take decompiling the SDK's metadata builder or one packet capture of an XREAL SDK app.
+
+Whether the glasses' menu works with the simple record is unknown; probably not, since the menu follows the scene
+mode, not the record type.
+
+### If prediction is not enough
+
+- Predict with angular acceleration as well as rate (catches the start and end of a turn better).
+- Keep the pose stream steady and its stamps exact, so the pose used for each block has a predictable age.
+- The glasses' `pose_timestamp_offset_ns` setting (default 0) shifts their time reference; we found no command for it.
 
 ## Rules kept
 
