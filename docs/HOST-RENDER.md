@@ -1,0 +1,114 @@
+# Host render: where it stands (29 Dec 2026)
+
+Notes for picking the host render work back up: what works, what we learnt, and the build 11 test that is still to
+run. Glasses: XREAL 1S. Phone: iPhone 15 Pro Max, iOS 27.2.1.
+
+## What host render is
+
+The glasses normally show the phone's picture on a virtual screen of their own and late-warp it with their own head
+tracker (Follow, Anchor, Steady). In host render the app draws the whole Space itself and the glasses late-warp each
+frame using head poses the phone streams to them:
+
+- Scene mode 1 (command 10281 = 1) puts the glasses in host render; perception type 100 in their log means it held.
+- Every frame carries a record in its top 2 pixel rows (the pose and field of view the frame was drawn with, and the
+  GUID of the "remote" head tracker). The glasses hide those 2 rows. A frame without a record drops them back to
+  scene 0 at once.
+- The phone streams head poses at about 1 kHz to the glasses' remote head tracker on the 52999 link, stamped on the
+  glasses' own IMU clock.
+- The glasses' menu is disabled while scene mode 1 is on, and comes back when it ends.
+
+Code: `Sources/PocketXRCore/HostRender.swift` (record and pose messages), `HostRenderLink.swift` (pose stream),
+`HostRenderPoseTiming.swift` (build 11's timing options), `HostRenderTestPlan.swift`, `App/Space/HostRenderTest.swift`
+(the one-button test), `App/Space/HostRenderRecord.swift` (2D "Glasses hold the Space").
+
+## What works (builds 9 and 10)
+
+- **Set the glasses' screen size to 154" at 4 m** in their menu (size factor 1.0). At 146" (0.95) the glasses draw a
+  shrunk source (`src 1840x1152` in their log); the record's dots stay visible along the top edge and the jitter
+  stays. At 154" the source is full size (`src 1920x1198` in 2D, `src 3840x1078` in 3D) and both go away.
+- **2D** ("Glasses hold the Space" in Settings, build 9): held 70 s, no dots, about 1 px of jitter left.
+- **3D side by side** ("Host render test (3D, 60 s)" in Settings, The Space, build 10): held the full 60 s twice, windows have
+  depth, no dots. Glasses' status: `scene:1 percep:100`, `src 3840x1078`, `fps 59_60`, `pose_error` constant after
+  the start.
+
+## What is left: jitter that scales with head speed
+
+In both axes, proportional to how fast the head turns, none at all when turning slowly. The field of view matches
+(the quad the glasses report fits the record's tangents), so it is not a size or FOV error.
+
+What we found:
+
+- **The glasses do not extrapolate our poses.** Reading the glasses' compositor (static analysis, pose path only):
+  for each 32-line block it takes the pose for that block's display time and applies its orientation as it is. It
+  never reads angular velocity (the word does not occur in it) and has no forward prediction for the remote tracker.
+  So the phone has to predict ahead by the whole phone-to-photon delay itself.
+- **We send no prediction.** Each pose carries the IMU sample's own time, and poses leave in USB bursts (about
+  1200/s for a while, then 1000/s), so their age when used wobbles.
+- **The delay to cover:** the glasses' own log reported about 26 ms display input latency and 12.5 ms to apply a
+  frame, so the right lead is probably 25 to 40 ms.
+- **The glasses have a `pose_timestamp_offset_ns` setting** (default 0). We could not find where it is applied, so
+  we lead on the phone instead.
+- **XREAL's SDK does not use this path:** it uses scene mode 0 with the glasses' own tracker (see below).
+
+## Build 11: the pose timing test (not yet run)
+
+Build 11 (commit e55e0e4) adds live controls to the host render test. They only affect the test's own pose stream;
+"Glasses hold the Space" always sends the baseline, and every start of the stream begins from a fresh state.
+
+Where: Settings, The Space, under "Host render test (3D, 60 s)", in "Pose timing (host render test only, live)".
+Each change is logged and takes effect at once while the test runs. The values are kept between runs until the app
+is closed, then go back to the defaults.
+
+| Control | Choices | What it does |
+|---|---|---|
+| Pose lead | 0 to 40 ms, 5 ms steps | Turns each pose forward by the head's turn rate to its sample time plus the lead, and stamps it with that later time. **The one that should matter.** |
+| Angular velocity | off; field 7 or 6, head or world frame | Fills a DevicePose field with the turn rate. The compositor ignores it, so expect nothing; left in for completeness. |
+| Gyro bias in field 9 | on/off | Same: expected to make no difference. |
+| Pose sending | Bursts (as they come) / Steady 1 kHz | Steady re-sends the newest sample, turned forward to the send time, every 1 ms instead of relaying USB bursts. |
+
+Defaults (lead 0, velocity off, bias off, bursts) are what earlier builds sent.
+
+### How to run it
+
+1. Glasses at 154" in their menu. Connect, open the app, start "Host render test (3D, 60 s)". The test stops itself
+   after 60 s; run it again as often as needed (the controls keep their values while the app stays open).
+2. Turn your head left and right at a steady, fairly quick speed, watching the edges of a window's text.
+3. **Lead first:** step it up from 0 in 5 ms steps, a few seconds each, and note where the jitter is smallest. Then
+   step past it: too much lead makes the windows run ahead of the head (the opposite error).
+4. At the best lead, switch Pose sending to Steady 1 kHz and compare.
+5. Optional: the angular velocity and bias options, to confirm they do nothing.
+6. Send the probe report (it carries the log).
+
+### What the log shows
+
+Every 10 s while the test runs:
+
+`host render test: 30 s: 10220 poses sent (1000/s); sample age at send median 1.2 ms, 99th 4.0 ms; longest gap 9.0 ms; most in 100 ms 140; lead 25 ms, velocity off, bias off, bursts`
+
+(numbers illustrative). Sample age is how old the newest real sensor sample is when a pose leaves; longest gap and
+most-in-100-ms show the burstiness. The glasses' own status lines (`scene:`, `percep:`, `src`, `fps`, `pose_error`)
+still appear every ~17 s.
+
+### Reading the result
+
+- Jitter shrinks as the lead rises and is smallest somewhere in 25 to 40 ms: missing prediction confirmed. Next step:
+  bake that lead (and Steady sending, if it helped) into "Glasses hold the Space" and the 3D path, then consider
+  predicting with angular acceleration too.
+- Still smallest at 0: the delay is not what we think. Check the sample ages and the glasses' `pose_error`.
+- Better but fast flicks still soft: expected; the phone's guess can't foresee a change of turn rate. That is where
+  scene mode 0 comes in.
+
+## Next: scene mode 0
+
+XREAL's own SDK sets scene mode 0, draws each frame from a head pose about 75 ms ahead taken from the glasses' own
+tracking, and tells the glasses which pose each frame was drawn with (a simpler record plus a separate frame-info
+message). If the glasses then correct each frame from that pose to their own freshest one at scanout, it would be as
+solid as Steady mode, fast flicks included. A full investigation of scene mode 0 is under way; its findings will go
+here.
+
+## Rules kept
+
+- No guessed commands: only ids seen in XREAL's own apps or SDK; `ControlWire.forbidden` (10079, 10325 to 10328)
+  stays refused.
+- Firmware is read only to understand the pose path; nothing modifies or flashes the glasses.
+- No XREAL code in this repository; findings are described in our own words.
