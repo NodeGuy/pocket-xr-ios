@@ -13,3 +13,7 @@ Sources/CMoonlight5/
 Sources/CMoonlight6/
 mac-host/
 Native/alvr/AlvrClientCore.xcframework/
+
+# Python bytecode
+__pycache__/
+*.pyc
