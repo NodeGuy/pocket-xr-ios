@@ -42,3 +42,15 @@ final class Build18InForceTests: XCTestCase {
         XCTAssertNil(GlassesNetLog.addresses(via: "169.254.1.1, unbound"), "outside the test an unbound link opens no log")
     }
 }
+
+/// Build 19: the small record on both eyes is an option, off by default, and named in the description.
+final class Build19Tests: XCTestCase {
+    func testSmallRecordBothEyes() {
+        XCTAssertFalse(PoseTiming.Options().smallRecordBothEyes)
+        var o = PoseTiming.Options(frameInfo: true)
+        XCTAssertTrue(o.description.contains("small record on the left eye only"))
+        o.smallRecordBothEyes = true
+        XCTAssertTrue(o.description.contains("small record on both eyes"))
+        XCTAssertFalse(PoseTiming.Options().description.contains("small record"), "not mentioned with the record in the picture")
+    }
+}

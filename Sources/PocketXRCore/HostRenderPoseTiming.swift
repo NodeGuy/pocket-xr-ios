@@ -128,11 +128,14 @@ public enum PoseTiming {
         /// The host render test only: which of the record's fields change each frame (RecordVaries). .frameOnly applies
         /// to fixed frames, the others to frames drawn per frame.
         public var recordVaries = RecordVaries.all
+        /// The host render test only, frame details over the network: the small record on both eyes' top rows (as the
+        /// full record is), else on the left eye's only and the right eye's rows black.
+        public var smallRecordBothEyes = false
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
                     framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true,
-                    recordVaries: RecordVaries = .all) {
+                    recordVaries: RecordVaries = .all, smallRecordBothEyes: Bool = false) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -145,6 +148,7 @@ public enum PoseTiming {
             self.reenterFor90 = reenterFor90
             self.sceneFirst = sceneFirst
             self.recordVaries = recordVaries
+            self.smallRecordBothEyes = smallRecordBothEyes
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -165,6 +169,7 @@ public enum PoseTiming {
                 + "details \(frameInfo ? "over the network" : "in the picture"), re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), "
                 + "scene mode \(sceneFirst ? "before" : "after") the poses, record varies: "
                 + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)")
+                + (frameInfo ? ", small record on \(smallRecordBothEyes ? "both eyes" : "the left eye only")" : "")
         }
     }
 
