@@ -261,7 +261,7 @@ public final class SettingsControl: @unchecked Sendable {
     public func stop() {
         jobsLock.lock(); stopped = true; jobsLock.unlock()
         // The link goes without the off path (a switch of glasses model): at least the phone stops listening.
-        if netLogOn { GlassesNetLog.shared.stop() }
+        GlassesNetLog.shared.stop()
         link?.close()
     }
 
@@ -343,6 +343,8 @@ public final class SettingsControl: @unchecked Sendable {
         }
         sceneSent = false
         sceneOffCountedOnLink = false
+        // A new link: the phone's listener from the old one (maybe another interface) goes; host render opens it again.
+        if netLogOn { GlassesNetLog.shared.stop(); netLogOn = false }
         // Decided and queued under one lock, so a setSceneMode landing between can't be overtaken.
         jobsLock.lock()
         let quitting = leaving

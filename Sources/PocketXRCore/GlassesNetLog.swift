@@ -36,6 +36,7 @@ public final class GlassesNetLog: @unchecked Sendable {
     }
 
     private var peer = ""
+    private var bound = ""
     private static let maxConnections = 8
 
     /// Listens on [port] at the phone's address on the glasses' link [local] only (not Wi-Fi), taking connections from
@@ -43,7 +44,13 @@ public final class GlassesNetLog: @unchecked Sendable {
     @discardableResult
     public func start(local: String, glasses: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
-        if server >= 0 { return true }
+        if server >= 0 {
+            if local == bound && glasses == peer { return true }
+            // Another link (en3 / en4): listen again at its address.
+            for c in conns { shutdown(c, SHUT_RDWR) }
+            Darwin.close(server)
+            server = -1
+        }
         let s = socket(AF_INET, SOCK_STREAM, 0)
         guard s >= 0 else { plog("glasses log: no socket (\(errno))"); return false }
         var one: Int32 = 1
@@ -64,6 +71,7 @@ public final class GlassesNetLog: @unchecked Sendable {
         }
         server = s
         peer = glasses
+        bound = local
         let t = Thread { [weak self] in self?.accept(s) }
         t.name = "glasses-log"
         t.start()
@@ -91,7 +99,12 @@ public final class GlassesNetLog: @unchecked Sendable {
                 $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.accept(s, $0, &len) }
             }
             if c < 0 {
-                if errno == EINTR || errno == ECONNABORTED { continue }
+                let e = errno
+                lock.lock()
+                let live = server == s
+                if live && e != EINTR && e != ECONNABORTED { server = -1; Darwin.close(s) } // broken: start may open again
+                lock.unlock()
+                if live && (e == EINTR || e == ECONNABORTED) { continue }
                 return
             }
             var name = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
