@@ -193,7 +193,12 @@ Use the same SDK version we read statically, 3.1.2 (a 3.1.9 preview exists; try 
    Then Window, Package Management, Package Manager, **+**, Install package from tarball: `com.xreal.xr.tar.gz` first,
    then `com.xreal.xr.experimental.tar.gz`.
 6. **+**, Install package from git URL: `https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask`.
-   The SDK's desktop code only compiles with UniTask installed.
+   The SDK's desktop code only compiles with UniTask installed (without it: CS0103 'XREALSessionManager' does not
+   exist). On 6000.0 the Package Manager helper runs under Rosetta and its git call fails ("xcrun: unable to load
+   libxcrun ... need 'x86_64'"). Then get UniTask without git: download
+   https://github.com/Cysharp/UniTask/archive/refs/heads/master.zip, unzip it, and copy its
+   `src/UniTask/Assets/Plugins/UniTask` folder into the project's `Packages/` as `com.cysharp.unitask` (or copy a
+   `Library/PackageCache/com.cysharp.unitask@*` folder from another project).
 7. In Package Manager, select XREAL XR Plugin Experimental, the **Samples** tab, **Standalone**, Import. Open the
    scene `Assets/Samples/.../Standalone/HelloMR/HelloMR.unity`.
 8. Edit, Project Settings, XR Plug-in Management, the desktop (monitor icon) tab: tick **XREAL**. Accept the fixes
