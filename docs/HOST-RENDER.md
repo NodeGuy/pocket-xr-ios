@@ -174,22 +174,25 @@ Use the same SDK version we read statically, 3.1.2 (a 3.1.9 preview exists; try 
    brew install --cask unity-hub
    ```
 
-2. In Unity Hub: sign in (Unity Personal is free), then Installs, Install Editor, **2022.3 LTS** (2021.3 LTS also
-   works; the SDK needs 2021.3 or newer). No extra modules: the Mac editor builds Mac apps as it comes.
-3. New project, template **3D (Built-In Render Pipeline)**, any name.
+2. In Unity Hub: sign in (Unity Personal is free), then Installs, Install Editor, **Unity 6 LTS** (6000.x). No extra
+   modules: the Mac editor builds Mac apps as it comes. The SDK supports Unity 6 (and 2021.3 or newer).
+   - On an Apple-silicon Mac, if opening a project sticks at "Initialize Package Manager" and Editor.log ends with
+     `task not launched`, the editor's Package Manager helper is an Intel program and Rosetta is missing:
+     `softwareupdate --install-rosetta --agree-to-license`, then reopen. (Unity 2022.3's helper is Intel-only.)
+3. New project, template **Universal 3D** (Unity 6's default; 3D (Built-In Render Pipeline) also works), any name.
 4. Download XREAL's two packages and keep them where they are (Unity refers to them by path):
    - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.tar.gz
    - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.experimental.tar.gz
-5. Window, Package Manager, **+**, Add package from tarball: `com.xreal.xr.tar.gz` first, then
-   `com.xreal.xr.experimental.tar.gz`.
-6. **+**, Add package from git URL: `https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask`.
+5. Window, Package Management, Package Manager, **+**, Install package from tarball: `com.xreal.xr.tar.gz` first,
+   then `com.xreal.xr.experimental.tar.gz`.
+6. **+**, Install package from git URL: `https://github.com/Cysharp/UniTask.git?path=src/UniTask/Assets/Plugins/UniTask`.
    The SDK's desktop code only compiles with UniTask installed.
-7. In Package Manager, select XREAL XR Plugin Experimental, Samples, **Standalone**, Import. Open the scene
-   `Assets/Samples/.../Standalone/HelloMR/HelloMR.unity`.
-8. Edit, Project Settings, XR Plug-in Management, the desktop (monitor) tab: tick **XREAL**. Accept the fixes
+7. In Package Manager, select XREAL XR Plugin Experimental, the **Samples** tab, **Standalone**, Import. Open the
+   scene `Assets/Samples/.../Standalone/HelloMR/HelloMR.unity`.
+8. Edit, Project Settings, XR Plug-in Management, the desktop (monitor icon) tab: tick **XREAL**. Accept the fixes
    Project Validation offers.
-9. File, Build Settings: platform Windows, Mac, Linux; target macOS; Add Open Scenes; Build. This makes
-   `HelloMR.app`.
+9. File, Build Profiles: macOS (switch to it if it isn't active), add the open scene to the scene list, Build. This
+   makes `HelloMR.app`.
 
 ### Record
 
