@@ -167,9 +167,9 @@ public enum PoseTiming {
                 + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
                 + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame (\(framePose))" : "fixed"), "
                 + "details \(frameInfo ? "over the network" : "in the picture"), re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), "
-                + "scene mode \(sceneFirst ? "before" : "after") the poses, record varies: "
-                + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)")
-                + (frameInfo ? ", small record on \(smallRecordBothEyes ? "both eyes" : "the left eye only")" : "")
+                + "scene mode \(sceneFirst ? "before" : "after") the poses"
+                + (frameInfo ? ", small record on \(smallRecordBothEyes ? "both eyes" : "the left eye only")"
+                    : ", record varies: " + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)"))
         }
     }
 

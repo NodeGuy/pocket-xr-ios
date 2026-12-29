@@ -193,28 +193,12 @@ struct SettingsView: View {
                 Text(L("Drawn per frame")).tag(true)
             }
             .pickerStyle(.segmented)
-            Picker(L("Frame details"), selection: Binding(get: { t.frameInfo }, set: { v in edit { $0.frameInfo = v } })) {
-                Text(L("In the picture")).tag(false)
-                Text(L("Over the network")).tag(true)
-            }
-            .pickerStyle(.segmented)
             Picker(L("Per-frame pose"), selection: Binding(get: { t.framePose }, set: { v in edit { $0.framePose = v } })) {
                 Text(L("Newest pose")).tag(PoseTiming.FramePose.newest)
                 Text(L("Predicted")).tag(PoseTiming.FramePose.predicted)
             }
             .pickerStyle(.segmented)
-            Picker(L("Record varies"), selection: Binding(get: { t.recordVaries }, set: { v in edit { $0.recordVaries = v } })) {
-                Text(L("Pose, time and frame (per frame)")).tag(PoseTiming.RecordVaries.all)
-                Text(L("Pose only (per frame)")).tag(PoseTiming.RecordVaries.pose)
-                Text(L("Pose and frame number (per frame)")).tag(PoseTiming.RecordVaries.poseFrame)
-                Text(L("Pose and pose time (per frame)")).tag(PoseTiming.RecordVaries.poseTime)
-                Text(L("Frame number only (fixed frames)")).tag(PoseTiming.RecordVaries.frameOnly)
-            }
-            .pickerStyle(.menu)
-            .tint(Theme.accent)
             Toggle(L("Re-enter for 90 Hz"), isOn: Binding(get: { t.reenterFor90 }, set: { v in edit { $0.reenterFor90 = v } }))
-                .tint(Theme.accent).foregroundStyle(Theme.ink)
-            Toggle(L("Small record on both eyes"), isOn: Binding(get: { t.smallRecordBothEyes }, set: { v in edit { $0.smallRecordBothEyes = v } }))
                 .tint(Theme.accent).foregroundStyle(Theme.ink)
             Toggle(L("Scene mode before the poses"), isOn: Binding(get: { t.sceneFirst }, set: { v in edit { $0.sceneFirst = v } }))
                 .tint(Theme.accent).foregroundStyle(Theme.ink)

@@ -20,8 +20,9 @@ import UIKit
 ///
 /// While the record is drawn the Space is drawn from straight ahead with the record's field of view (the record says no
 /// turn): if the glasses take host render they turn it to the head themselves, so the windows stay put in the room.
-/// With Frames "Drawn per frame" (build 12) each frame is instead drawn from the predicted head and carries its own
-/// record: that pose, the time on the glasses' clock it was predicted for, and a frame number counting up.
+/// With Frames "Drawn per frame" each frame is instead drawn from the head, and its details go over the network
+/// (build 22, network only): frame info (the pose, its time on the glasses' clock, the frame number) before the frame,
+/// and a small record with the frame's number and time in the left eye's top rows.
 @MainActor
 final class HostRenderTest: ObservableObject {
     static let shared = HostRenderTest()
@@ -34,15 +35,25 @@ final class HostRenderTest: ObservableObject {
     @Published private(set) var glassesLine = ""
 
     /// The record is on the glasses' picture: the Space is drawn with the record's field of view, from straight ahead (the
-/// fixed record) or, with Frames "Drawn per frame", from the predicted head with each frame's own record.
+    /// fixed record) or, with Frames "Drawn per frame", from the head with each frame's details over the network.
     private(set) var recordsDrawn = false
 
     /// The pose timing controls (PoseTiming): set before or during the test, applied to its pose stream live, and the
     /// stream put back to the baseline when it ends. Kept for the next test in this run of the app only.
-    @Published private(set) var timing = PoseTiming.Options.baseline
+    @Published private(set) var timing = HostRenderTest.networkOnly(.baseline, perFrame: true)
+
+    /// Network only (build 22): frame details always go over the network (frame info before each frame, the small
+    /// record in the left eye's rows). A full record that changes per frame drops the glasses out of host render.
+    private static func networkOnly(_ o: PoseTiming.Options, perFrame: Bool? = nil) -> PoseTiming.Options {
+        var o = o
+        o.frameInfo = true
+        o.smallRecordBothEyes = false
+        if let perFrame { o.perFrame = perFrame }
+        return o
+    }
 
     func setTiming(_ o: PoseTiming.Options) {
-        var o = o
+        var o = Self.networkOnly(o)
         o.leadMs = min(max(o.leadMs, PoseTiming.Options.leadRange.lowerBound), PoseTiming.Options.leadRange.upperBound)
         guard o != timing else { return }
         timing = o
@@ -51,34 +62,30 @@ final class HostRenderTest: ObservableObject {
     }
 
     /// The Space is to be drawn per frame (PoseTiming.Options.perFrame) while the records are up: SpaceController then
-    /// draws from the predicted head and placeRecords writes each frame's record.
-    var drawsPerFrame: Bool { recordsDrawn && timing.perFrame && !perFrameFailed }
-    /// A per-frame record didn't fit the row: the rest of the run uses the fixed record.
-    private var perFrameFailed = false
-    /// The per-frame records' frame number, counting up from 1 each run.
+    /// draws from the head and placeRecords sends each frame's details.
+    /// Only while frame details are going out ([infoUp]) and not while the test ends: any other frame takes the fixed
+    /// record (no turn), so it must be drawn straight ahead. The one frame whose send fails is already drawn turned.
+    var drawsPerFrame: Bool { recordsDrawn && timing.perFrame && phase != .ending && infoUp }
+    /// The last frame's details went out over the network. False before the pose connection is up and through an
+    /// outage: frames are then drawn straight ahead with the fixed record, and each still tries its frame info.
+    private var infoUp = false
+    /// Times this run frame details stopped going out (the log names the first five).
+    private var infoOutages = 0
+    /// The frames' number, counting up from 1 each run.
     private var frameNumber: UInt64 = 0
-    /// What the layers show now: the fixed record, a frame's own full record, or the small record with frame info sent.
-    private enum Shown { case fixed, frame, network }
+    /// What the layers show now: the fixed record, or the small record with frame info sent.
+    private enum Shown { case fixed, network }
     private var shown = Shown.fixed
     private var fixedImage: CGImage?
     private var fixedBytes = 0
     private var fixedRecord = [UInt8]()
     private var blankImage: CGImage?
     private var infoFailSaid = false
-    /// The glasses left host render while frame details went over the network: the full record for the rest of the run.
-    private var networkLost = false
-    /// The glasses' log said they entered host render (a display rate under tracker 100; scene 0 to 1 alone may be our
-    /// own scene mode 1) since the
-    /// records went up. Their status line comes only every 1000 frames (about 11 s at 90 Hz), too late to judge by.
-    private var enteredSinceRecords = false
-    /// When the records went up this run (host seconds).
-    private var recordsUpAt = 0.0
     /// The head's turn rate at each frame in the last 0.5 s (host seconds, degrees a second), for the drop log.
     private var recentSpeeds = [(Double, Double)]()
     private var networkSaid = false
     /// The 90 Hz re-entry is under way: its own scene 1 to 0 is not the glasses leaving host render.
     private var reentering = false
-    private var backSaid = false
     /// The glasses' clock minus the host's, taken at the run's first frame info.
     private var clockOffset: Int64?
     /// The record last put in the picture, for the log when the glasses leave host render: its frame number, length,
@@ -227,7 +234,6 @@ final class HostRenderTest: ObservableObject {
         if let rate = HostRenderTestPlan.displayRate(line) {
             liveHz = rate.hz
             liveHeld = rate.perception == 100
-            if liveHeld, recordsDrawn { enteredSinceRecords = true }
             updateGlassesLine()
         }
         if let change = HostRenderTestPlan.sceneChangeFrom(line) {
@@ -240,7 +246,7 @@ final class HostRenderTest: ObservableObject {
                 } ?? "none"
                 AppLog.line("host render test: the glasses left host render (drop \(drops)); records since they entered: "
                             + "\(recordsSince), \(lengthChangesSince) of them a different length; the last record: \(last); "
-                            + "record varies: \(variesInForce); \(dropSpeed(at: now)); the last records:"
+                            + "\(dropSpeed(at: now)); the last records:"
                             + recentRecordsText(now: now))
                 liveHeld = false
                 updateGlassesLine()
@@ -273,11 +279,6 @@ final class HostRenderTest: ObservableObject {
         let newest = HostRenderLink.shared.newestSample.map { String(format: "%.0f", ($0.rate * $0.rate).sum().squareRoot() * 180 / .pi) } ?? "?"
         let peak = recentSpeeds.map(\.1).max().map { String(format: "%.0f", $0) } ?? "?"
         return "head turning \(newest) deg/s when the glasses' line came, at most \(peak) deg/s in the 0.5 s before"
-    }
-
-    /// What the record varies this run, as drawn (PoseTiming.RecordVaries.inForce).
-    private var variesInForce: String {
-        timing.recordVaries.inForce(perFrame: drawsPerFrame).map { "\($0)" } ?? "nothing (the fixed record)"
     }
 
     private func updateGlassesLine() {
@@ -635,15 +636,12 @@ final class HostRenderTest: ObservableObject {
         fixedRecord = record
         shown = .fixed
         frameNumber = 0
-        perFrameFailed = false
         infoFailSaid = false
-        networkLost = false
-        enteredSinceRecords = false
+        infoUp = false
+        infoOutages = 0
         networkSaid = false
-        backSaid = false
         clockOffset = nil
         lastRecord = (HostRenderTestPlan.frame, record.count, 0, ProcessInfo.processInfo.systemUptime)
-        recordsUpAt = ProcessInfo.processInfo.systemUptime
         recentSpeeds = []
         recordsSince = 0
         lengthChangesSince = 0
@@ -657,8 +655,8 @@ final class HostRenderTest: ObservableObject {
     }
 
     /// Each frame, inside the Space's drawing transaction: [head] the pose the frame was just drawn from (nil: drawn
-    /// straight ahead, or flat, so the fixed record, no turn) and [target] the host time it was predicted for. The
-    /// frame's own record goes on both layers; the fixed one is put back as soon as frames stop being drawn per frame.
+    /// straight ahead, or flat: no turn) and [target] the host time it was predicted for. The frame's details go over
+    /// the network; the fixed record is put back when they can't.
     func placeRecords(head: Quat?, target: Double) {
         guard recordsDrawn, layers.count == 2 else { return }
         let now = ProcessInfo.processInfo.systemUptime
@@ -667,73 +665,34 @@ final class HostRenderTest: ObservableObject {
             recentSpeeds.append((now, degS))
             recentSpeeds.removeAll { now - $0.0 > 0.5 }
         }
-        // Over the network from the first frame and through drop-outs (build 19). Only if the glasses never enter host
-        // render from it within 10 s does the rest of the run go back to the full record.
-        // Held: scene 1 with their remote tracker (our own scene mode 1 also shows as scene 1). Only with their log on.
-        if timing.frameInfo, !networkLost, logOpen, phase != .ending, !seen.held, !enteredSinceRecords, now - recordsUpAt > 10 {
-            networkLost = true
-            AppLog.line("host render test: the glasses didn't enter host render in 10 s with frame details over the network; "
-                        + "the full record for the rest of this run")
-        }
-        if timing.frameInfo, !networkLost, phase != .ending,
-           sendFrameDetails(head: head, target: target) { return }
-        if shown == .network {
-            // Leaving network mode: the full record back on both eyes now, even if this frame stays straight ahead.
-            showFixed(nil)
-            if head == nil, !backSaid {
-                backSaid = true
-                AppLog.line("host render test: frame details back in the picture (the fixed record; said once)")
-            }
-        }
-        let varies = timing.recordVaries
-        guard let head else {
-            if varies == .frameOnly, phase != .ending {
-                // Fixed frames, but the frame number counting up: only the frame number changes.
-                guard putRecord(HostRenderTestPlan.frameRecord(head: .identity, poseNs: 0, frame: nextFrame()), poseNs: 0, frame: frameNumber)
-                else { return }
-                if shown != .frame {
-                    AppLog.line("host render test: fixed frames, the record's frame number counting up (no turn, pose time 0)")
-                }
-                shown = .frame
-                return
-            }
-            showFixed("frames drawn straight ahead again, the fixed record back")
+        // Network only (build 22): frame info before each frame and the small record in the left eye's rows. A frame
+        // whose frame info can't go out (before the pose stream is up, the test ending, a send that failed) gets the
+        // fixed record, no turn; never a full record that changes per frame.
+        if phase != .ending, sendFrameDetails(head: head, target: target) {
+            infoUp = true
             return
         }
-        let s = HostRenderLink.shared.newestSample
-        // "The newest pose": the very sample the frame was drawn from, its own stamp; else the predicted time mapped.
-        let drawnNs = SpaceController.shared.frameDeviceNs
-        let timeNs = drawnNs != 0 ? drawnNs
-            : HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s?.hostTime ?? .nan, sampleDeviceNs: s?.deviceNs ?? 0)
-        // "Record varies": the fields not varied stay as the fixed record's (pose time 0, frame 1).
-        let poseNs = varies.time ? timeNs : 0
-        let frame = varies.frame ? nextFrame() : HostRenderTestPlan.frame
-        let record = HostRenderTestPlan.frameRecord(head: head, poseNs: poseNs, frame: frame)
-        guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
-            perFrameFailed = true
-            AppLog.line("host render test: a \(record.count) byte frame record doesn't fit a \(HostRenderTestPlan.pictureWidth / 2) "
-                        + "pixel row; the fixed record from now on (this one frame drawn turned)")
-            showFixed(nil)
-            return
+        infoUp = false
+        guard shown == .network else { return }
+        if phase == .ending {
+            showFixed("the test ending: the fixed record back, frames straight ahead")
+        } else {
+            infoOutages += 1
+            showFixed(infoOutages <= 5 ? "frame details not sent (time \(infoOutages) this run): the fixed record and frames straight "
+                + "ahead until they go again" : nil)
         }
-        for l in layers { l.contents = image }
-        noteRecord(record.count, poseNs: poseNs, frame: frame, bytes: record, image: image, q: head, mode: "full, per frame")
-        if shown != .frame {
-            let ahead = s.map { String(format: "%.1f", (target - $0.hostTime) * 1000) } ?? "?"
-            AppLog.line("host render test: frames drawn per frame (\(drawnNs != 0 ? "the newest pose" : "the predicted head")), the full record in the picture; frame "
-                        + "\(frame)'s record \(record.count) bytes, pose time \(poseNs) ns on the glasses' clock "
-                        + "(\(ahead) ms past the newest sample); varies: \(variesInForce)")
-        }
-        shown = .frame
     }
 
     /// Frame details over the network (PoseTiming.Options.frameInfo): frame info sent first, then this frame's small
     /// record (its number) drawn at the top left of the left eye and the right eye's rows black. False when frame info
-    /// couldn't be sent (or the small record not drawn): the caller then draws the full record for this frame, so no
+    /// couldn't be sent (or the small record not drawn): the caller then shows the fixed record for this frame, so no
     /// frame names details the glasses never got.
     private func sendFrameDetails(head: Quat?, target: Double) -> Bool {
-        // Not before the pose stream (and its connection) is up: those first frames take the full record.
-        guard streaming, let s = HostRenderLink.shared.newestSample, s.deviceNs != 0 else { return false }
+        // Not before the pose stream (and its connection) is up: those first frames take the fixed record.
+        // Nor from a stale head sample (the sensor stream stalled): turned and straight-ahead frames then fail alike,
+        // so they don't alternate (a turned frame's time can't be mapped from a sample 1 s old, a straight one's could).
+        guard streaming, let s = HostRenderLink.shared.newestSample, s.deviceNs != 0,
+              ProcessInfo.processInfo.systemUptime - s.hostTime < 0.5 else { return false }
         let q = head ?? .identity
         // Drawn per frame: the time the pose was predicted for; straight ahead (no turn): the newest sensor time.
         let poseNs = head == nil ? s.deviceNs : HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s.hostTime, sampleDeviceNs: s.deviceNs)
@@ -756,34 +715,22 @@ final class HostRenderTest: ObservableObject {
         guard HostRenderLink.shared.sendFrameInfo(info) else {
             if !infoFailSaid {
                 infoFailSaid = true
-                AppLog.line("host render test: frame info for frame \(frame) not sent; that frame gets the full record (said once)")
+                AppLog.line("host render test: frame info for frame \(frame) not sent; that frame gets the fixed record, no turn, though it may be drawn turned (said once)")
             }
             return false
         }
         layers[0].contents = image
-        layers[1].contents = timing.smallRecordBothEyes ? image : black
+        layers[1].contents = black
         noteRecord(simple.count, poseNs: poseNs, frame: frame, bytes: simple, image: image, q: nil,
                    mode: "small, the pose in frame info")
         if shown != .network, !networkSaid {
             networkSaid = true
             AppLog.line("host render test: frame details over the network: frame info (\(info.count) bytes) before each frame, "
                         + "a \(simple.count) byte record in the picture (\(HostRenderTestPlan.usedPixels(simple)) pixels of "
-                        + "\(timing.smallRecordBothEyes ? "each eye's" : "the left eye's") top rows); frame \(frame), \(head == nil ? "drawn straight ahead" : "drawn per frame"), pose time \(poseNs) ns, "
+                        + "the left eye's top rows); frame \(frame), \(head == nil ? "drawn straight ahead" : "drawn per frame"), pose time \(poseNs) ns, "
                         + "clock offset \(offset) ns")
         }
         shown = .network
-        return true
-    }
-
-    /// [record] on both layers (the frame number only test); falls back to the fixed record if it doesn't fit.
-    @discardableResult
-    private func putRecord(_ record: [UInt8], poseNs: UInt64, frame: UInt64) -> Bool {
-        guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
-            showFixed("a frame record didn't fit, the fixed record back")
-            return false
-        }
-        for l in layers { l.contents = image }
-        noteRecord(record.count, poseNs: poseNs, frame: frame, bytes: record, image: image, q: nil, mode: "full, no turn, frame counting")
         return true
     }
 

@@ -72,3 +72,26 @@ final class Build20Tests: XCTestCase {
         XCTAssertEqual(HostRender.decodeRow(HostRenderTestPlan.eyeRow(simple)!, width: HostRenderTestPlan.pictureWidth / 2).payload, simple)
     }
 }
+
+/// Build 22: the glasses' own words for a refused record, missing frame details and a frame not shown are kept.
+final class Build22Tests: XCTestCase {
+    func testKeepsTheGlassesReasons() {
+        for line in ["[Flinger] bw_decode first failure", "[Flinger] bw decode error on vo callback", "[Flinger] Wrong magic number.",
+                     "[Flinger] Failed to deserialize simple embedded info.", "[Flinger] Failed to get metadata for frame number: 12",
+                     "[Flinger] populate metadata error on vo callback", "[Flinger] usb_transfer_time too long: 30ms frame_number:7",
+                     "[Flinger] Get frame meta data too close.", "[Flinger] use padding color reason: 0x1 (dummy_metadatas=1)",
+                     "[Flinger] stop using padding color.", "[Flinger] RenderFrame not shown reason: 2",
+                     "[Flinger] src frame_id inconsistent", "[Flinger] BytesToFrameEmbeddedInfoTwin error with frame_buffer_mode: 1"] {
+            XCTAssertTrue(GlassesNetLog.keeps(line), line)
+        }
+        XCTAssertFalse(GlassesNetLog.keeps("[Leopard] Call NRDisplayGetScreenEnableBsp start,"))
+    }
+
+    func testNetworkDescriptionLeavesOutRecordVaries() {
+        var o = PoseTiming.Options()
+        XCTAssertTrue(o.description.contains("record varies"))
+        o.frameInfo = true
+        XCTAssertFalse(o.description.contains("record varies"))
+        XCTAssertTrue(o.description.contains("small record on the left eye only"))
+    }
+}

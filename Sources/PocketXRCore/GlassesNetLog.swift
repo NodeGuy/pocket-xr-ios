@@ -20,7 +20,10 @@ public final class GlassesNetLog: @unchecked Sendable {
     static let pattern = try! NSRegularExpression(
         pattern: "scene_mode changed|not_shown|space:\\d+ scene|Warp error|invalid scene|unsupported|unexpected metadata|"
             + "metadata_internal|metadata_size|change glasses mode|perception_type|Switch perception|pose_error|SetPoseGuid|LSR|"
-            + "dp edid|GetDpCurrentEdid end|vo info resolution|low_delay_config enable|dpu0 fps|recenter costs",
+            + "dp edid|GetDpCurrentEdid end|vo info resolution|low_delay_config enable|dpu0 fps|recenter costs"
+            // Build 22: why a frame's record or its details were refused (a drop-out), or a frame not shown (a flash).
+            + "|bw.decode|Wrong magic|Failed to deserialize|EmbeddedInfoTwin|Failed to get metadata|populate metadata|"
+            + "usb_transfer_time|meta data too close|padding color|not shown reason|frame_id inconsistent",
         options: [.caseInsensitive])
 
     /// Whether [line] is one worth keeping.
