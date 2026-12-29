@@ -61,10 +61,10 @@ public final class GlassesNetLog: @unchecked Sendable {
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = Self.port.bigEndian
         guard inet_pton(AF_INET, local, &addr.sin_addr) == 1 else { Darwin.close(s); return false }
-        let bound = withUnsafePointer(to: &addr) {
+        let bindResult = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
-        guard bound == 0, listen(s, 8) == 0 else {
+        guard bindResult == 0, listen(s, 8) == 0 else {
             plog("glasses log: can't listen on \(Self.port) (\(errno))")
             Darwin.close(s)
             return false
