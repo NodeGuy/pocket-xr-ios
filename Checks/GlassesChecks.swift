@@ -340,6 +340,9 @@ private func controlWireChecks() {
     check(distance == hexBytes("28 a0 00 00 00 06 80 00 00 01 1a 00"), "the distance read (10400)")
     check(GlassesNetLog.keeps("space:1 scene:0 plane:0 percep:2 dp_in:0 duty:0.90 src/read_0/0:1760x1100"), "the compositor's status line is kept")
     check(!GlassesNetLog.keeps("[I] [pilot] battery 80"), "an ordinary log line is not kept")
+    let at = GlassesNetLog.addresses(via: "en3 (169.254.2.10 -> 169.254.2.1)")
+    check(at?.local == "169.254.2.10" && at?.glasses == "169.254.2.1", "the glasses' log listens on the link's own address")
+    check(GlassesNetLog.addresses(via: "169.254.1.1, unbound") == nil, "no glasses' log on a link with no local address")
 
     // The size answers: 10397's value in field 2, 10396's range in fields 2 and 3 of the answer (field 4).
     func answer(_ type: Int, _ body: [UInt8]) -> ControlWire.Answer? {

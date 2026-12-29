@@ -27,9 +27,21 @@ public final class GlassesNetLog: @unchecked Sendable {
         pattern.firstMatch(in: line, range: NSRange(line.startIndex..., in: line)) != nil
     }
 
-    /// Listens on [port]; true if listening (already or now).
+    /// The phone's and the glasses' addresses in a link's `via` ("en3 (169.254.2.10 -> 169.254.2.1)"), if it names them.
+    public static func addresses(via: String) -> (local: String, glasses: String)? {
+        let re = try! NSRegularExpression(pattern: "\\((169\\.254\\.\\d+\\.\\d+) -> (169\\.254\\.\\d+\\.\\d+)\\)")
+        guard let m = re.firstMatch(in: via, range: NSRange(via.startIndex..., in: via)),
+              let a = Range(m.range(at: 1), in: via), let b = Range(m.range(at: 2), in: via) else { return nil }
+        return (String(via[a]), String(via[b]))
+    }
+
+    private var peer = ""
+    private static let maxConnections = 8
+
+    /// Listens on [port] at the phone's address on the glasses' link [local] only (not Wi-Fi), taking connections from
+    /// [glasses] alone; true if listening (already or now).
     @discardableResult
-    public func start() -> Bool {
+    public func start(local: String, glasses: String) -> Bool {
         lock.lock(); defer { lock.unlock() }
         if server >= 0 { return true }
         let s = socket(AF_INET, SOCK_STREAM, 0)
@@ -41,7 +53,7 @@ public final class GlassesNetLog: @unchecked Sendable {
         addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         addr.sin_family = sa_family_t(AF_INET)
         addr.sin_port = Self.port.bigEndian
-        addr.sin_addr.s_addr = INADDR_ANY.bigEndian
+        guard inet_pton(AF_INET, local, &addr.sin_addr) == 1 else { Darwin.close(s); return false }
         let bound = withUnsafePointer(to: &addr) {
             $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, socklen_t(MemoryLayout<sockaddr_in>.size)) }
         }
@@ -51,36 +63,54 @@ public final class GlassesNetLog: @unchecked Sendable {
             return false
         }
         server = s
+        peer = glasses
         let t = Thread { [weak self] in self?.accept(s) }
         t.name = "glasses-log"
         t.start()
-        plog("glasses log: listening on \(Self.port)")
+        plog("glasses log: listening on \(local):\(Self.port)")
         return true
     }
 
-    /// Stops listening and closes the glasses' connections (their reader threads end on the close).
+    /// Stops listening and shuts the glasses' connections; their reader threads close them (under the lock, so a number
+    /// reused by another socket is never shut here).
     public func stop() {
         lock.lock()
-        let s = server, open = conns
+        let s = server
         server = -1
-        conns.removeAll()
+        for c in conns { shutdown(c, SHUT_RDWR) }
+        if s >= 0 { Darwin.close(s) }
         lock.unlock()
-        if s >= 0 { shutdown(s, SHUT_RDWR); Darwin.close(s) }
-        for c in open { shutdown(c, SHUT_RDWR) }
     }
 
     private func accept(_ s: Int32) {
         var n = 0
         while true {
-            let c = Darwin.accept(s, nil, nil)
-            if c < 0 { return }
+            var from = sockaddr_in()
+            var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+            let c = withUnsafeMutablePointer(to: &from) {
+                $0.withMemoryRebound(to: sockaddr.self, capacity: 1) { Darwin.accept(s, $0, &len) }
+            }
+            if c < 0 {
+                if errno == EINTR || errno == ECONNABORTED { continue }
+                return
+            }
+            var name = [CChar](repeating: 0, count: Int(INET_ADDRSTRLEN))
+            inet_ntop(AF_INET, &from.sin_addr, &name, socklen_t(INET_ADDRSTRLEN))
+            let who = String(cString: name)
             lock.lock()
             let live = server == s
-            if live { conns.insert(c) }
+            let take = live && who == peer && conns.count < Self.maxConnections
+            if take { conns.insert(c) }
             lock.unlock()
-            guard live else { Darwin.close(c); return }
+            guard take else {
+                Darwin.close(c)
+                if live { continue }
+                return
+            }
             n += 1
             let id = n
+            var one: Int32 = 1
+            setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, socklen_t(MemoryLayout<Int32>.size))
             let t = Thread { [weak self] in self?.read(c, id) }
             t.name = "glasses-log-\(id)"
             t.start()
@@ -92,9 +122,7 @@ public final class GlassesNetLog: @unchecked Sendable {
         var chunk = [UInt8](repeating: 0, count: 16384)
         var lines = 0
         defer {
-            lock.lock(); let mine = conns.remove(c) != nil; lock.unlock()
-            _ = mine
-            Darwin.close(c)
+            lock.lock(); conns.remove(c); Darwin.close(c); lock.unlock()
         }
         while true {
             let k = chunk.withUnsafeMutableBytes { recv(c, $0.baseAddress, $0.count, 0) }
@@ -104,12 +132,11 @@ public final class GlassesNetLog: @unchecked Sendable {
                 let line = String(decoding: buf[..<nl], as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
                 buf.removeSubrange(...nl)
                 lines += 1
-                if lines == 1 { plog("glasses log [\(id)]: \(String(line.suffix(160)))") }
-                if Self.keeps(line) && allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
+                if (lines == 1 || Self.keeps(line)) && allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
             }
             if buf.count > 1 << 16 { buf.removeAll() } // no line ends: not a log
         }
-        plog("glasses log [\(id)]: closed after \(lines) lines")
+        if allow() { plog("glasses log [\(id)]: closed after \(lines) lines") }
     }
 
     /// At most 20 kept lines a second, so a flood of errors can't fill the log.

@@ -213,10 +213,18 @@ public final class SettingsControl: @unchecked Sendable {
             let size = l.get(ControlWire.sizeGet)?.value, distance = l.get(ControlWire.distanceGet)?.value
             plog("host render: the glasses' own picture: size \(size.map { String(format: "%.2f", $0) } ?? "?"), "
                  + "distance \(distance.map { String(format: "%.1f m", $0) } ?? "?")")
-            if GlassesNetLog.shared.start() {
+            if let at = GlassesNetLog.addresses(via: l.via), GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) {
                 let a: ControlWire.Answer? = (try? l.request("net log on") { try ControlWire.netLogFrame($0, on: true) }) ?? nil
-                netLogOn = a?.result == 0
-                if !netLogOn { GlassesNetLog.shared.stop() }
+                // Sent: maybe on even with no answer, so it is turned off with host render either way.
+                netLogOn = true
+                if a?.result == 0 {
+                    // As xreal-spatial-desk: their modules connect before scene mode 1, so its first lines are seen.
+                    Thread.sleep(forTimeInterval: 1.5)
+                } else {
+                    plog("host render: the glasses' log: \(a.map { "refused, result \($0.result)" } ?? "no answer")")
+                }
+            } else {
+                plog("host render: the glasses' log not opened (link \(l.via))")
             }
             // xreal-spatial-desk's notes: after a drop, sending 1 again is a silent no-op; 0 then 1 brings it back.
             if sceneSent || Self.sceneLeftOn { _ = sceneRequest(l, false) }
@@ -226,10 +234,13 @@ public final class SettingsControl: @unchecked Sendable {
             if a != nil { sceneOffUnanswered = 0 }
             return
         }
-        if netLogOn {
-            _ = try? l.request("net log off") { try ControlWire.netLogFrame($0, on: false) }
-            netLogOn = false
-            GlassesNetLog.shared.stop()
+        // Scene mode 0 first, as xreal-spatial-desk, then the glasses' log off.
+        defer {
+            if netLogOn {
+                _ = try? l.request("net log off") { try ControlWire.netLogFrame($0, on: false) }
+                netLogOn = false
+                GlassesNetLog.shared.stop()
+            }
         }
         guard sceneSent || Self.sceneLeftOn else { return }
         if sceneRequest(l, false) != nil {
@@ -249,6 +260,8 @@ public final class SettingsControl: @unchecked Sendable {
 
     public func stop() {
         jobsLock.lock(); stopped = true; jobsLock.unlock()
+        // The link goes without the off path (a switch of glasses model): at least the phone stops listening.
+        if netLogOn { GlassesNetLog.shared.stop() }
         link?.close()
     }
 
