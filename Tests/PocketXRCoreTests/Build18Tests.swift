@@ -54,3 +54,21 @@ final class Build19Tests: XCTestCase {
         XCTAssertFalse(PoseTiming.Options().description.contains("small record"), "not mentioned with the record in the picture")
     }
 }
+
+/// Build 20: the row decoder reads back exactly what row() wrote, and catches a flipped pixel.
+final class Build20Tests: XCTestCase {
+    func testDecodeRowRoundTrip() {
+        let head = Quat(0.92, 0.1, -0.37, 0.05)
+        for frame: UInt64 in [1, 127, 128, 70_000] {
+            let record = HostRenderTestPlan.frameRecord(head: head, poseNs: 123_456_789_012, frame: frame)
+            guard let row = HostRenderTestPlan.eyeRow(record) else { return XCTFail("doesn't fit") }
+            let width = HostRenderTestPlan.pictureWidth / 2
+            XCTAssertEqual(HostRender.decodeRow(row, width: width).payload, record, "frame \(frame)")
+            var bad = row
+            bad[(3 * 9 + 2) * 4] ^= 255
+            XCTAssertNil(HostRender.decodeRow(bad, width: width).payload, "one flipped pixel fails")
+        }
+        let simple = HostRender.simpleRecord(frame: 5, timeNs: 42)
+        XCTAssertEqual(HostRender.decodeRow(HostRenderTestPlan.eyeRow(simple)!, width: HostRenderTestPlan.pictureWidth / 2).payload, simple)
+    }
+}

@@ -62,6 +62,7 @@ final class HostRenderTest: ObservableObject {
     private var shown = Shown.fixed
     private var fixedImage: CGImage?
     private var fixedBytes = 0
+    private var fixedRecord = [UInt8]()
     private var blankImage: CGImage?
     private var infoFailSaid = false
     /// The glasses left host render while frame details went over the network: the full record for the rest of the run.
@@ -82,6 +83,10 @@ final class HostRenderTest: ObservableObject {
     /// Records put in the picture since the glasses last entered host render, and how many changed length.
     private var recordsSince = 0
     private var lengthChangesSince = 0
+    /// Build 20: records read back from their own image this run, those that didn't, and the last few put up.
+    private var checkedRecords = 0
+    private var badRecords = 0
+    private var recentRecords = [(at: Double, frame: UInt64, bytes: [UInt8], q: Quat?, mode: String)]()
     /// The glasses left host render this many times this run (not the test's own scene mode 0).
     private var drops = 0
     private var liveHz: Int?
@@ -230,7 +235,8 @@ final class HostRenderTest: ObservableObject {
                 } ?? "none"
                 AppLog.line("host render test: the glasses left host render (drop \(drops)); records since they entered: "
                             + "\(recordsSince), \(lengthChangesSince) of them a different length; the last record: \(last); "
-                            + "record varies: \(variesInForce); \(dropSpeed(at: now))")
+                            + "record varies: \(variesInForce); \(dropSpeed(at: now)); the last records:"
+                            + recentRecordsText(now: now))
                 liveHeld = false
                 updateGlassesLine()
             } else if change == 0 {
@@ -621,6 +627,7 @@ final class HostRenderTest: ObservableObject {
         layerWindow = window
         fixedImage = image
         fixedBytes = record.count
+        fixedRecord = record
         shown = .fixed
         frameNumber = 0
         perFrameFailed = false
@@ -634,6 +641,9 @@ final class HostRenderTest: ObservableObject {
         recentSpeeds = []
         recordsSince = 0
         lengthChangesSince = 0
+        checkedRecords = 0
+        badRecords = 0
+        recentRecords = []
         recordsDrawn = true
         updateGlassesLine()
         GlassesControl.shared.setTestRecordShown(true)
@@ -701,7 +711,7 @@ final class HostRenderTest: ObservableObject {
             return
         }
         for l in layers { l.contents = image }
-        noteRecord(record.count, poseNs: poseNs, frame: frame)
+        noteRecord(record.count, poseNs: poseNs, frame: frame, bytes: record, image: image, q: head, mode: "full, per frame")
         if shown != .frame {
             let ahead = s.map { String(format: "%.1f", (target - $0.hostTime) * 1000) } ?? "?"
             AppLog.line("host render test: frames drawn per frame (\(drawnNs != 0 ? "the newest pose" : "the predicted head")), the full record in the picture; frame "
@@ -746,7 +756,8 @@ final class HostRenderTest: ObservableObject {
         }
         layers[0].contents = image
         layers[1].contents = timing.smallRecordBothEyes ? image : black
-        noteRecord(simple.count, poseNs: poseNs, frame: frame)
+        noteRecord(simple.count, poseNs: poseNs, frame: frame, bytes: simple, image: image, q: nil,
+                   mode: "small, the pose in frame info")
         if shown != .network, !networkSaid {
             networkSaid = true
             AppLog.line("host render test: frame details over the network: frame info (\(info.count) bytes) before each frame, "
@@ -766,14 +777,68 @@ final class HostRenderTest: ObservableObject {
             return false
         }
         for l in layers { l.contents = image }
-        noteRecord(record.count, poseNs: poseNs, frame: frame)
+        noteRecord(record.count, poseNs: poseNs, frame: frame, bytes: record, image: image, q: nil, mode: "full, no turn, frame counting")
         return true
     }
 
-    private func noteRecord(_ bytes: Int, poseNs: UInt64, frame: UInt64) {
-        if let last = lastRecord, last.bytes != bytes { lengthChangesSince += 1 }
+    private func noteRecord(_ count: Int, poseNs: UInt64, frame: UInt64, bytes: [UInt8]? = nil, image: CGImage? = nil,
+                            q: Quat? = nil, mode: String = "") {
+        if let last = lastRecord, last.bytes != count { lengthChangesSince += 1 }
         recordsSince += 1
-        lastRecord = (frame, bytes, poseNs, ProcessInfo.processInfo.systemUptime)
+        let now = ProcessInfo.processInfo.systemUptime
+        lastRecord = (frame, count, poseNs, now)
+        guard let bytes else { return }
+        // Build 20, an encoder self-check: the image we hand Core Animation, read back by the glasses' rules, must say
+        // exactly the record. It checks our bytes and our image, not what Core Animation or the display link send.
+        if let image { checkedRecords += 1 }
+        if let image, let why = Self.readBack(image, expecting: bytes) {
+            badRecords += 1
+            if badRecords <= 5 {
+                AppLog.line("host render test: encoder self-check: frame \(frame)'s record doesn't read back from its own image: \(why); "
+                            + "record \(HostRenderTestPlan.hex(bytes, count: bytes.count))")
+            }
+        }
+        recentRecords.append((now, frame, bytes, q, mode))
+        if recentRecords.count > 5 { recentRecords.removeFirst(recentRecords.count - 5) }
+    }
+
+    /// nil when [image]'s pixels read back (HostRender.decodeRow) as exactly [expecting]; else why not.
+    private static func readBack(_ image: CGImage, expecting: [UInt8]) -> String? {
+        guard image.bitsPerPixel == 32, let data = image.dataProvider?.data, let p = CFDataGetBytePtr(data) else {
+            return "its pixels can't be read"
+        }
+        let row = Array(UnsafeBufferPointer(start: p, count: min(CFDataGetLength(data), image.width * 4)))
+        let r = HostRender.decodeRow(row, width: image.width)
+        guard let payload = r.payload else { return r.why }
+        return payload == expecting ? nil : "it reads as \(payload.count) other bytes"
+    }
+
+    /// The last few records put up, for the log at a drop-out: in full, and how the pose moved between them.
+    private func recentRecordsText(now: Double) -> String {
+        var lines = [String]()
+        var prev: Quat?
+        for r in recentRecords {
+            var pose = r.mode + ", no pose in it"
+            if let q = r.q {
+                pose = r.mode + String(format: ", q (w %.4f, x %.4f, y %.4f, z %.4f)", q.w, q.x, q.y, q.z)
+                if let p = prev {
+                    let dot = p.w * q.w + p.x * q.x + p.y * q.y + p.z * q.z
+                    pose += String(format: ", %.2f deg from the one before", Self.angleDeg(p, q))
+                    if dot < 0 { pose += ", SIGN FLIPPED (q and -q, the same turn)" }
+                }
+                prev = q
+            } else {
+                prev = nil
+            }
+            lines.append(String(format: "  frame %llu, %.0f ms before: %@; %@", r.frame, (now - r.at) * 1000, pose,
+                                HostRenderTestPlan.hex(r.bytes, count: r.bytes.count)))
+        }
+        return lines.isEmpty ? " (none kept)" : "\n" + lines.joined(separator: "\n")
+    }
+
+    private static func angleDeg(_ a: Quat, _ b: Quat) -> Double {
+        let dot = abs(a.w * b.w + a.x * b.x + a.y * b.y + a.z * b.z)
+        return 2 * acos(min(1, dot)) * 180 / .pi
     }
 
     /// The next frame number, counting up from 1 each run (0 skipped).
@@ -788,7 +853,7 @@ final class HostRenderTest: ObservableObject {
         guard shown != .fixed, let image = fixedImage else { return }
         for l in layers { l.contents = image }
         shown = .fixed
-        noteRecord(fixedBytes, poseNs: 0, frame: HostRenderTestPlan.frame)
+        noteRecord(fixedBytes, poseNs: 0, frame: HostRenderTestPlan.frame, bytes: fixedRecord, q: nil, mode: "the fixed record")
         if let why { AppLog.line("host render test: \(why)") }
     }
 
@@ -897,6 +962,10 @@ final class HostRenderTest: ObservableObject {
                     + "were put back, and the settings jobs held during the test now run")
         let summary = HostRenderTestPlan.summary(seen, sceneAnswer: sceneAnswer, sceneSent: sceneAsked, confirmed3D: confirmed3D, why: why)
         AppLog.line("host render test: done: \(summary)")
+        if checkedRecords > 0 {
+            AppLog.line("host render test: encoder self-check (our bytes and image, not what leaves the phone): \(checkedRecords) records, "
+                        + (badRecords == 0 ? "all exactly as encoded" : "\(badRecords) NOT as encoded"))
+        }
         let result: String
         if !sceneAsked && !seen.scene1 {
             result = L("Host render was not tried.")

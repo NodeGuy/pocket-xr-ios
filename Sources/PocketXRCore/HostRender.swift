@@ -171,6 +171,40 @@ public enum HostRender {
         return le32(simpleMagic) + be32(UInt32(body.count)) + le32(simpleMagicLow) + body
     }
 
+    /// What [row] (RGBA pixels, as row() makes them, [width] wide) says, read the way the glasses read it: a pixel is
+    /// white when its red is over half; each byte's 8 bits then its parity pixel (white for an even number of ones),
+    /// the framing [length low] [length high] [low + high + 0x3F] and the sum after the payload. nil, with why, when
+    /// a check fails.
+    public static func decodeRow(_ row: [UInt8], width: Int) -> (payload: [UInt8]?, why: String) {
+        guard width > 0, row.count >= width * 4 else { return (nil, "the row is \(row.count) bytes, not \(width * 4)") }
+        func byte(_ i: Int) -> (UInt8, Bool)? {
+            let base = i * pixelsPerByte
+            guard base + 8 < width else { return nil }
+            var v: UInt8 = 0
+            var ones = 0
+            for bit in 0..<8 where row[(base + bit) * 4] > 127 {
+                v |= 1 << UInt8(bit)
+                ones += 1
+            }
+            let parityWhite = row[(base + 8) * 4] > 127
+            return (v, parityWhite == (ones % 2 == 0))
+        }
+        guard let (lo, p0) = byte(0), let (hi, p1) = byte(1), let (check, p2) = byte(2) else { return (nil, "too narrow") }
+        guard p0, p1, p2 else { return (nil, "a parity pixel is wrong in the framing") }
+        let n = Int(lo) | Int(hi) << 8
+        guard check == UInt8(truncatingIfNeeded: n + (n >> 8) + 0x3F) else { return (nil, "the framing's check byte is wrong") }
+        var out = [UInt8]()
+        out.reserveCapacity(n)
+        for i in 0..<n {
+            guard let (b, ok) = byte(3 + i) else { return (nil, "the length \(n) runs past the row") }
+            guard ok else { return (nil, "byte \(i)'s parity pixel is wrong") }
+            out.append(b)
+        }
+        guard let (sum, ok) = byte(3 + n), ok else { return (nil, "the sum byte is missing or its parity is wrong") }
+        guard sum == UInt8(truncatingIfNeeded: out.reduce(0) { $0 + Int($1) }) else { return (nil, "the sum is wrong") }
+        return (out, "")
+    }
+
     /// [payload] as one RGBA row [width] pixels wide, black after it: 9 pixels a byte, bit 0 leftmost, white for a one,
     /// then a parity pixel, white when the byte has an even number of ones; framed as [length low] [length high]
     /// [low + high + 0x3F] payload [sum]. nil if it doesn't fit.
