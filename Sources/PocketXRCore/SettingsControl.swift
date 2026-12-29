@@ -1069,8 +1069,10 @@ extension SettingsControl {
         case netLogOn(link: Int)
         /// Scene mode 1 (10281 = 1), after a 0 if it may have been left on (xreal-spatial-desk: 1 again after a drop is
         /// a silent no-op). Only on control link number [link], open at least HostRenderTestPlan.minUpS, with 3D read
-        /// back as 1 and Ultrawide as 0 just before, and the record on the glasses' screen (setTestRecordShown).
-        case sceneOn(link: Int)
+        /// back as 1 and Ultrawide as 0 just before, and the record on the glasses' screen (setTestRecordShown), unless
+        /// [beforeRecord]: then it goes out before the record and the poses, so the glasses know a host is in charge when
+        /// host render starts and pick their host display rate (90 Hz) then; the poses start host render, not this.
+        case sceneOn(link: Int, beforeRecord: Bool)
         /// Once host render holds with the display at 60 Hz: scene mode 0, then, once the glasses' log says the display is
         /// back at 90 Hz under their own tracker (or [waitS] has passed), scene mode 1 again, with no set gap between
         /// them, so host render is entered again at 90 Hz. Under the same guards as sceneOn, checked before the 0 and
@@ -1168,7 +1170,7 @@ extension SettingsControl {
         }
         // A step for one control link never goes out on another (a re-plug opened a new one since).
         switch step {
-        case .netLogOn(let want), .sceneOn(let want), .sceneReenter(let want, _):
+        case .netLogOn(let want), .sceneOn(let want, _), .sceneReenter(let want, _):
             if want != state.linksOpened {
                 plog("host render test: \(step): the control link is number \(state.linksOpened), not \(want); not sent")
                 return answer
@@ -1223,13 +1225,13 @@ extension SettingsControl {
             answer.ok = a?.result == 0
             // As xreal-spatial-desk: their modules connect before anything else goes out, so their first lines are seen.
             if answer.ok { Thread.sleep(forTimeInterval: 1.5) }
-        case .sceneOn:
+        case .sceneOn(_, let beforeRecord):
             let age = Date().timeIntervalSince(linkOpenedAt)
             guard age >= HostRenderTestPlan.minUpS else {
                 plog(String(format: "host render test: the control link has been open %.1f s, under %.0f s; scene mode 1 not sent", age, HostRenderTestPlan.minUpS))
                 return answer
             }
-            guard recordShown else {
+            guard recordShown || beforeRecord else {
                 plog("host render test: the record is not on the glasses' screen; scene mode 1 not sent")
                 return answer
             }
@@ -1244,10 +1246,10 @@ extension SettingsControl {
             paceSet()
             // Again after the wait: the record still on screen and the test not stopped, else nothing is sent.
             jobsLock.lock()
-            let still = testRecordShown && !testOver && run == testRun
+            let still = (testRecordShown || beforeRecord) && !testOver && run == testRun && !leaving
             jobsLock.unlock()
             guard still, !l.closed else {
-                plog("host render test: the record left the screen or the test stopped while waiting; scene mode 1 not sent")
+                plog("host render test: the record left the screen, the test stopped or the app is quitting while waiting; scene mode 1 not sent")
                 return answer
             }
             // xreal-spatial-desk's notes: after a drop, sending 1 again is a silent no-op; 0 then 1 brings it back.

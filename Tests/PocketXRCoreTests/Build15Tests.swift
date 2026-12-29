@@ -81,6 +81,7 @@ final class Build15Tests: XCTestCase {
         let o = PoseTiming.Options()
         XCTAssertEqual(o.framePose, .newest)
         XCTAssertTrue(o.reenterFor90)
+        XCTAssertTrue(o.sceneFirst, "build 17: scene mode 1 before the poses")
         XCTAssertEqual(o.leadMs, 0)
     }
 

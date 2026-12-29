@@ -199,6 +199,8 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             Toggle(L("Re-enter for 90 Hz"), isOn: Binding(get: { t.reenterFor90 }, set: { v in edit { $0.reenterFor90 = v } }))
                 .tint(Theme.accent).foregroundStyle(Theme.ink)
+            Toggle(L("Scene mode before the poses"), isOn: Binding(get: { t.sceneFirst }, set: { v in edit { $0.sceneFirst = v } }))
+                .tint(Theme.accent).foregroundStyle(Theme.ink)
         }
         .padding(.vertical, 6)
     }

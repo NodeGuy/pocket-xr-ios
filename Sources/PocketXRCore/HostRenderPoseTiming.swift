@@ -86,10 +86,13 @@ public enum PoseTiming {
         /// The host render test only: when the glasses enter host render with their display at 60 Hz, scene mode 0 and 1
         /// again once, after they have gone back to 90 Hz, so host render holds at 90 (as after a drop and recovery).
         public var reenterFor90 = true
+        /// The host render test only: scene mode 1 before the record and the poses (they start host render), so the
+        /// glasses pick their host display rate (90 Hz) when it starts; else after them, as xreal-spatial-desk.
+        public var sceneFirst = true
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
-                    framePose: FramePose = .newest, reenterFor90: Bool = true) {
+                    framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -100,6 +103,7 @@ public enum PoseTiming {
             self.frameInfo = frameInfo
             self.framePose = framePose
             self.reenterFor90 = reenterFor90
+            self.sceneFirst = sceneFirst
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -117,7 +121,8 @@ public enum PoseTiming {
             "lead \(leadMs) ms, rate \(rateWindowMs > 0 ? "fitted over \(rateWindowMs) ms" : "the sample's gyro")"
                 + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
                 + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame (\(framePose))" : "fixed"), "
-                + "details \(frameInfo ? "over the network" : "in the picture"), re-enter for 90 Hz \(reenterFor90 ? "on" : "off")"
+                + "details \(frameInfo ? "over the network" : "in the picture"), re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), "
+                + "scene mode \(sceneFirst ? "before" : "after") the poses"
         }
     }
 

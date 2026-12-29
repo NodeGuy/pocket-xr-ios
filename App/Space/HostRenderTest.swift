@@ -140,7 +140,8 @@ final class HostRenderTest: ObservableObject {
         AppLog.line("host render test: start: 3D side by side 3840x1080, \(Int(HostRenderTestPlan.runS)) s of host render. Sends: "
                     + "reads 10273 (3D), 10404 (Spatial Anchor), 10277 (Ultrawide), 10397 and 10400 (the glasses' picture size and "
                     + "distance), 10396/10397 where the settings read the size; sets 10274 = 1 (3D, only if not in it), 10280 = 1 then "
-                    + "empty (the glasses' log), 10281 = 1 then empty (scene mode, empty first if it may have been left on; with "
+                    + "empty (the glasses' log), 10281 = 1 then empty (scene mode, empty first if it may have been left on; before the record "
+                    + "and poses with \"Scene mode before the poses\"; with "
                     + "\"Re-enter for 90 Hz\", once more empty then 1 if host render comes up at 60 Hz); reads 10078 (the display mode, "
                     + "read only); "
                     + "LSR (205 in device message 11000) and the head's poses (11000) on the poses' connection. Other settings "
@@ -173,11 +174,12 @@ final class HostRenderTest: ObservableObject {
     func screenGone() {
         guard running else { return }
         GlassesControl.shared.setTestRecordShown(false)
-        if recordsDrawn { stop("the glasses' screen went away") }
+        // Also once scene mode 1 may have gone out before the record ("Scene mode before the poses").
+        if recordsDrawn || sceneAsked { stop("the glasses' screen went away") }
     }
 
     private func screenModeChanged() {
-        guard running, recordsDrawn else { return }
+        guard running, recordsDrawn || sceneAsked else { return }
         let size = GlassesSceneDelegate.screen?.currentMode?.size ?? .zero
         if !HostRenderTestPlan.isSideBySide(width: Int(size.width), height: Int(size.height)) {
             GlassesControl.shared.setTestRecordShown(false)
@@ -278,8 +280,15 @@ final class HostRenderTest: ObservableObject {
             AppLog.line(String(format: "host render test: the control link has been open %.1f s (at least %.0f s, Android's guard; iOS can't read the glasses' uptime)", open, HostRenderTestPlan.minUpS))
         }
 
-        // 5. The record and the poses, then scene mode 1 and LSR.
+        // 5. The record and the poses, and scene mode 1 and LSR: scene mode 1 first ("Scene mode before the poses"), so
+        // the glasses know a host is in charge when the poses start host render and pick their host display rate (90 Hz)
+        // then; else after them, as xreal-spatial-desk's hostrender.py.
+        let sceneFirst = timing.sceneFirst
         let recordsAt = ProcessInfo.processInfo.systemUptime
+        if sceneFirst {
+            AppLog.line("host render test: scene mode 1 before the record and the poses")
+            guard await sceneOne(beforeRecord: true) else { return }
+        }
         guard drawRecords() else {
             stopWhy = stopWhy ?? "the record could not be drawn"
             return
@@ -301,19 +310,14 @@ final class HostRenderTest: ObservableObject {
             stopWhy = "the head's poses are not reaching the glasses, so the record's named tracker would have none"
             return
         }
-        status = L("Scene mode 1…")
-        sceneAsked = true
-        let scene = await GlassesControl.shared.testStep(.sceneOn(link: links), timeoutS: 20)
-        sceneAnswer = scene?.result
-        if scene?.ok != true {
-            stopWhy = stopWhy ?? (scene?.result.map { "the glasses refused scene mode 1 (result \($0))" } ?? "scene mode 1 was not answered")
-            return
+        if !sceneFirst {
+            guard await sceneOne(beforeRecord: false) else { return }
         }
         guard healthy() else { return }
         let lsr = HostRenderLink.shared.sendLateWarp()
-        AppLog.line("host render test: scene mode 1 accepted; glasses mode LSR (205) \(lsr ? "sent again" : "not sent (the poses' connection is not up)") on the poses' connection")
-        // From when the record went up: the glasses enter host render as soon as they see it with the poses, before
-        // scene mode 1 is even sent (seen in build 15), and log the display rate then.
+        AppLog.line("host render test: glasses mode LSR (205) \(lsr ? "sent again" : "not sent (the poses' connection is not up)") on the poses' connection")
+        // From when the record went up (or scene mode 1 before it): the glasses enter host render as soon as the poses
+        // reach them, and log the display rate then.
         guard await reenterFor90(since: recordsAt) else { return }
 
         // 6. Hold it.
@@ -338,6 +342,20 @@ final class HostRenderTest: ObservableObject {
         if held { stopWhy = "the \(Int(HostRenderTestPlan.runS)) s ended" }
     }
 
+    /// Scene mode 1 (SettingsControl.TestStep.sceneOn); false, with stopWhy set, if not taken.
+    private func sceneOne(beforeRecord: Bool) async -> Bool {
+        status = L("Scene mode 1…")
+        sceneAsked = true
+        let scene = await GlassesControl.shared.testStep(.sceneOn(link: links, beforeRecord: beforeRecord), timeoutS: 20)
+        sceneAnswer = scene?.result
+        if scene?.ok != true {
+            stopWhy = stopWhy ?? (scene?.result.map { "the glasses refused scene mode 1 (result \($0))" } ?? "scene mode 1 was not answered")
+            return false
+        }
+        AppLog.line("host render test: scene mode 1 accepted")
+        return healthy()
+    }
+
     /// How long after scene mode 1 the display rate is read, and how long the re-entry waits for 90 Hz after its 0.
     private static let rateCheckS = 3.2
     private static let reenterWaitS = 1.5
@@ -350,7 +368,7 @@ final class HostRenderTest: ObservableObject {
         guard await watch(Self.rateCheckS, { _ in L("Reading the glasses' display rate…") }) else { return false }
         let rate = GlassesNetLog.shared.displayRate(since: since)
         guard let r = rate, r.perception == 100 else {
-            AppLog.line("host render test: the glasses' log gave no display rate under host render since the record went up"
+            AppLog.line("host render test: the glasses' log gave no display rate under host render since the record went up (or scene mode 1 before it)"
                         + "\(rate.map { " (newest: \($0))" } ?? ""); no re-entry")
             return true
         }
