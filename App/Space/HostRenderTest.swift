@@ -67,6 +67,10 @@ final class HostRenderTest: ObservableObject {
     private var infoFailSaid = false
     /// The glasses left host render while frame details went over the network: the full record for the rest of the run.
     private var networkLost = false
+    /// The glasses' log said they entered host render (a display rate under tracker 100; scene 0 to 1 alone may be our
+    /// own scene mode 1) since the
+    /// records went up. Their status line comes only every 1000 frames (about 11 s at 90 Hz), too late to judge by.
+    private var enteredSinceRecords = false
     /// When the records went up this run (host seconds).
     private var recordsUpAt = 0.0
     /// The head's turn rate at each frame in the last 0.5 s (host seconds, degrees a second), for the drop log.
@@ -223,6 +227,7 @@ final class HostRenderTest: ObservableObject {
         if let rate = HostRenderTestPlan.displayRate(line) {
             liveHz = rate.hz
             liveHeld = rate.perception == 100
+            if liveHeld, recordsDrawn { enteredSinceRecords = true }
             updateGlassesLine()
         }
         if let change = HostRenderTestPlan.sceneChangeFrom(line) {
@@ -633,6 +638,7 @@ final class HostRenderTest: ObservableObject {
         perFrameFailed = false
         infoFailSaid = false
         networkLost = false
+        enteredSinceRecords = false
         networkSaid = false
         backSaid = false
         clockOffset = nil
@@ -664,7 +670,7 @@ final class HostRenderTest: ObservableObject {
         // Over the network from the first frame and through drop-outs (build 19). Only if the glasses never enter host
         // render from it within 10 s does the rest of the run go back to the full record.
         // Held: scene 1 with their remote tracker (our own scene mode 1 also shows as scene 1). Only with their log on.
-        if timing.frameInfo, !networkLost, logOpen, phase != .ending, !seen.held, now - recordsUpAt > 10 {
+        if timing.frameInfo, !networkLost, logOpen, phase != .ending, !seen.held, !enteredSinceRecords, now - recordsUpAt > 10 {
             networkLost = true
             AppLog.line("host render test: the glasses didn't enter host render in 10 s with frame details over the network; "
                         + "the full record for the rest of this run")
