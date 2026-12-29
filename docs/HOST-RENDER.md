@@ -247,6 +247,32 @@ glasses. The lines that matter:
 - "Frame info (102)": each field's values, and time-like fields measured against the glasses' clock.
 - The command list: what the SDK sends to start and stop, in order.
 
+### First recording (2026-12-29): HelloMR on XREAL One-series glasses, SDK 3.1.2, Unity 6000.0
+
+HelloMR entered XR but its window did not move to the glasses (they showed the empty desktop), so the glasses may
+not have warped these frames. What the SDK sent:
+
+- **Poses: raw, 50 Hz.** One `nr_perception_head_tracking_remote` pose every 20 ms (GUID 0x23e5/1, definition 1),
+  stamped with its sensor sample's time (about 1 ms behind the newest sample) and orientation matching the stamp:
+  no prediction in the stream. Fields 1, 2, 3, 5-9; field 7 is angular velocity (correlation 0.78 with the gyro,
+  |v|/|gyro| 0.85), field 9 a small bias, fields 6 and 8 junk, field 3 a time on another clock (about 12.3 h from
+  the glasses' clock; likely the Mac's).
+- **Prediction in the frames.** Frame info (render message 102), about 117 a second, every one with GUID 9189/1
+  (the pose stream's), warp mode 2, buffer mode 1: field 8 (pose time) = glasses' now + 75.5 ms (the SDK's 75 ms
+  predict time); field 10 (data device time) and field 12 = glasses' now; field 9 = field 8 on the other clock.
+  Each of the two eye entries holds the eye's render pose (position, rotation), its field of view as tangents
+  (left, right, top, bottom: -0.4067, 0.4040, 0.2255, -0.2344, i.e. about 25.9 deg tall), and {3: -1.4}, {3: 1}.
+- **HMD info (render message 203), once:** eye poses relative to the head (x -0.032 / +0.032 m, i.e. 64 mm) and the
+  unenlarged eye field of view (-0.387, 0.385, 0.215, -0.223); frame info's is exactly 1.05 times that (the
+  sample's overfill factor). Render message 200 (close encrypt) once. **No 205 (LSR mode) and no 10281 (scene
+  mode).**
+- **Commands:** 10015 (factory calibration) and reads 10240, 10229, 10016, 10013, 10333, 10334 (display mode
+  tables), 10265; then 10078 (read, 29), **10079 = 5** (set display mode; Pocket XR never sends it), 10080 (read:
+  3840x1080 at 59 Hz), 10017 (read: 60, 617). Two perception handshake messages each way (definition 16, type 7).
+
+So the SDK's method is: draw 75 ms ahead, say in frame info which pose each frame was drawn for, stream raw poses
+at 50 Hz. Whether that looks better than Pocket XR's on fast turns needs the cube on the glasses.
+
 ## Rules kept
 
 - No guessed commands: only ids seen in XREAL's own apps or SDK; `ControlWire.forbidden` (10079, 10325 to 10328)
