@@ -353,6 +353,13 @@ notes say the glasses carry the host's pose forward. Pocket XR sends no angular 
 they are until the next one arrives, which would give exactly a lag proportional to head speed. Test: build 11 with
 Angular velocity = field 7, head frame, and lead 0.
 
+**Result (2026-12-29, build 11, by eye):** RealWarp looked solid on the 1S, with a little jitter on fast turns;
+Pocket XR's is clearly worse. Velocity in field 7 (head frame) made **no visible difference**, so the glasses ignore
+it, as the compositor reading said. Remaining differences from RealWarp: its poses come exactly one per frame, evenly
+spaced, while ours arrive in USB bursts, so the newest pose's age varies from frame to frame (a varying age shows as
+jitter, a constant one as smooth lag); it draws 55.7 ms ahead; it uses frame info instead of the in-picture record;
+and the Mac's display timing is steadier than the iPhone's. Next: build 11's Steady 1 kHz and the lead sweep.
+
 ## XREAL's SDK compared with Pocket XR
 
 **Caveat: from a failed session** (the glasses never entered 3D or host render), so the SDK column is what it sent
