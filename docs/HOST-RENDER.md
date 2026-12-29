@@ -174,14 +174,15 @@ Use the same SDK version we read statically, 3.1.2 (a 3.1.9 preview exists; try 
    brew install --cask unity-hub
    ```
 
-2. In Unity Hub: sign in (Unity Personal is free), then Installs, Install Editor, **Unity 6 LTS** (6000.x). No extra
-   modules: the Mac editor builds Mac apps as it comes. The SDK supports Unity 6 (and 2021.3 or newer).
+2. In Unity Hub: sign in (Unity Personal is free), then Installs, Install Editor, **Unity 6000.0 LTS**. No extra
+   modules: the Mac editor builds Mac apps as it comes. Newer Unity 6 versions (6000.7) drop an API the SDK's
+   experimental package still uses and offer no Built-In template, so stay on 6000.0.
    - On an Apple-silicon Mac, if opening a project sticks at "Initialize Package Manager" and Editor.log ends with
      `task not launched`, the editor's Package Manager helper is an Intel program and Rosetta is missing:
      `softwareupdate --install-rosetta --agree-to-license`, then reopen. (Unity 2022.3's helper is Intel-only.)
-3. New project, template **3D (Built-In Render Pipeline)**, any name. Not Universal 3D: the experimental package's
-   URP render feature overrides `ScriptableRenderPass.Execute`, which Unity 6000.7's URP 17.7 no longer has, so a
-   URP project fails to compile (CS0115 in XREALEmbeddingRenderFeature.cs). Built-In skips that file.
+3. New project, template **3D (Built-In Render Pipeline)** (Universal 3D also compiles on 6000.0), any name. On
+   6000.7 a URP project fails to compile (CS0115 in XREALEmbeddingRenderFeature.cs: URP 17.7 removed
+   `ScriptableRenderPass.Execute`, which the file still overrides).
 4. Download XREAL's two packages and keep them where they are (Unity refers to them by path):
    - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.tar.gz
    - https://public-resource.xreal.com/download/XREALSDK_Preview_3.1.2.20260206/20260206_185349_3.1.2_Preview/com.xreal.xr.experimental.tar.gz
