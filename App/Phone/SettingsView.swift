@@ -174,6 +174,19 @@ struct SettingsView: View {
                 Text(L("Steady 1 kHz")).tag(true)
             }
             .pickerStyle(.segmented)
+            Picker(L("Turn rate for the lead"), selection: Binding(get: { t.rateWindowMs }, set: { v in edit { $0.rateWindowMs = v } })) {
+                ForEach(PoseTiming.Options.rateWindows, id: \.self) { ms in
+                    Text(ms == 0 ? L("This sample's gyro") : String(format: L("Fitted over %ld ms"), ms)).tag(ms)
+                }
+            }
+            .foregroundStyle(Theme.ink)
+            Toggle(L("Fade out tiny turns"), isOn: Binding(get: { t.fadeTinyTurns }, set: { v in edit { $0.fadeTinyTurns = v } }))
+                .tint(Theme.accent).foregroundStyle(Theme.ink)
+            Picker(L("Frames"), selection: Binding(get: { t.perFrame }, set: { v in edit { $0.perFrame = v } })) {
+                Text(L("Fixed, straight ahead")).tag(false)
+                Text(L("Drawn per frame")).tag(true)
+            }
+            .pickerStyle(.segmented)
         }
         .padding(.vertical, 6)
     }

@@ -137,6 +137,14 @@ public final class HeadPose: @unchecked Sendable {
         tap = receiver
     }
 
+    /// The time (host seconds) drawPose predicts a frame drawn at [now] for: the middle of the frame's light,
+    /// now + 1.5 periods + displayDelayMs (before its cap of 80 ms past the newest sample).
+    public static func drawTarget(now: Double, framePeriod: Double, options: TrackingOptions) -> Double {
+        let period: Double = framePeriod.isFinite ? HeadMath.clamp(framePeriod, 0, 0.1) : 1.0 / 60.0
+        let delay: Double = options.displayDelayMs.isFinite ? HeadMath.clamp(options.displayDelayMs, 0, 100) / 1000 : 0
+        return now + HeadPose.pipelineFrames * period + delay
+    }
+
     /// The orientation to draw the next frame with (head relative to the recentred forward; x right, y up, z back),
     /// called once per frame on the render thread. `now` is ProcessInfo.processInfo.systemUptime in seconds,
     /// `framePeriod` the glasses' refresh period in seconds. The pose is predicted to the middle of the frame's light:
@@ -151,9 +159,7 @@ public final class HeadPose: @unchecked Sendable {
 
         guard options.headTracking else { return headLocked() }
 
-        let period: Double = framePeriod.isFinite ? HeadMath.clamp(framePeriod, 0, 0.1) : 1.0 / 60.0
-        let delay: Double = options.displayDelayMs.isFinite ? HeadMath.clamp(options.displayDelayMs, 0, 100) / 1000 : 0
-        let target: Double = now + HeadPose.pipelineFrames * period + delay
+        let target: Double = HeadPose.drawTarget(now: now, framePeriod: framePeriod, options: options)
 
         // A pause in the stream keeps the last pose, unpredicted, for up to HeadHold.holdS; then head-locked.
         let since: Double = hasSample ? now - lastSampleTime : Double.infinity

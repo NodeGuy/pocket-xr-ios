@@ -421,6 +421,8 @@ final class SpaceView: UIView {
         if drawsFlat {
             drawFlat(windows: windows, focused: focused, pointer: pointer, hovering: hovering)
             record.hide()
+            // Drawn flat, the frame has no head turn: the host render test's fixed record says so.
+            if HostRenderTest.shared.recordsDrawn { HostRenderTest.shared.placeRecords(head: nil, target: 0) }
             CATransaction.commit()
             return
         }
@@ -500,6 +502,11 @@ final class SpaceView: UIView {
     /// Only on the glasses' own screen, in one picture (2D), while host render runs; else none, and the glasses show the
     /// frame as an ordinary picture.
     private func placeRecord(head: Quat) {
+        // The host render test's records: its own layers, the fixed one or, drawn per frame, this frame's.
+        if HostRenderTest.shared.recordsDrawn {
+            HostRenderTest.shared.placeRecords(head: SpaceController.shared.headIsDrawnPerFrame ? head : nil,
+                                               target: SpaceController.shared.frameTarget)
+        }
         guard hostRenderDrawn, let w = window else {
             record.hide()
             return

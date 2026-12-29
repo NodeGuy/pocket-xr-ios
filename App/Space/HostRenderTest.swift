@@ -20,6 +20,8 @@ import UIKit
 ///
 /// While the record is drawn the Space is drawn from straight ahead with the record's field of view (the record says no
 /// turn): if the glasses take host render they turn it to the head themselves, so the windows stay put in the room.
+/// With Frames "Drawn per frame" (build 12) each frame is instead drawn from the predicted head and carries its own
+/// record: that pose, the time on the glasses' clock it was predicted for, and a frame number counting up.
 @MainActor
 final class HostRenderTest: ObservableObject {
     static let shared = HostRenderTest()
@@ -28,7 +30,8 @@ final class HostRenderTest: ObservableObject {
     /// A short line for the phone: what the test is doing, then its result.
     @Published private(set) var status = ""
 
-    /// The record is on the glasses' picture: the Space is drawn from straight ahead, with the record's field of view.
+    /// The record is on the glasses' picture: the Space is drawn with the record's field of view, from straight ahead (the
+/// fixed record) or, with Frames "Drawn per frame", from the predicted head with each frame's own record.
     private(set) var recordsDrawn = false
 
     /// The pose timing controls (PoseTiming): set before or during the test, applied to its pose stream live, and the
@@ -43,6 +46,18 @@ final class HostRenderTest: ObservableObject {
         AppLog.line("host render test: pose timing now \(o)\(running && streaming ? "" : " (applies when the test streams its poses)")")
         if running && streaming { HostRenderLink.shared.setOptions(o) }
     }
+
+    /// The Space is to be drawn per frame (PoseTiming.Options.perFrame) while the records are up: SpaceController then
+    /// draws from the predicted head and placeRecords writes each frame's record.
+    var drawsPerFrame: Bool { recordsDrawn && timing.perFrame && !perFrameFailed }
+    /// A per-frame record didn't fit the row: the rest of the run uses the fixed record.
+    private var perFrameFailed = false
+    /// The per-frame records' frame number, counting up from 1 each run.
+    private var frameNumber: UInt64 = 0
+    /// What the layers show now: the fixed record (true) or a frame's own.
+    private var showingFixed = true
+    private var fixedImage: CGImage?
+    private var perFrameSaid = false
 
     /// The test's pose stream is running (its timing applied).
     private var streaming = false
@@ -440,9 +455,50 @@ final class HostRenderTest: ObservableObject {
         }
         CATransaction.commit()
         layerWindow = window
+        fixedImage = image
+        showingFixed = true
+        frameNumber = 0
+        perFrameFailed = false
+        perFrameSaid = false
         recordsDrawn = true
         GlassesControl.shared.setTestRecordShown(true)
         return true
+    }
+
+    /// Each frame, inside the Space's drawing transaction: [head] the pose the frame was just drawn from (nil: drawn
+    /// straight ahead, or flat, so the fixed record, no turn) and [target] the host time it was predicted for. The
+    /// frame's own record goes on both layers; the fixed one is put back as soon as frames stop being drawn per frame.
+    func placeRecords(head: Quat?, target: Double) {
+        guard recordsDrawn, !layers.isEmpty else { return }
+        guard let head else {
+            if !showingFixed, let image = fixedImage {
+                for l in layers { l.contents = image }
+                showingFixed = true
+                AppLog.line("host render test: frames drawn straight ahead again, the fixed record back")
+            }
+            return
+        }
+        let s = HostRenderLink.shared.newestSample
+        let poseNs = HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s?.hostTime ?? .nan, sampleDeviceNs: s?.deviceNs ?? 0)
+        frameNumber &+= 1
+        if frameNumber == 0 { frameNumber = 1 }
+        let record = HostRenderTestPlan.frameRecord(head: head, poseNs: poseNs, frame: frameNumber)
+        guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
+            perFrameFailed = true
+            AppLog.line("host render test: a \(record.count) byte frame record doesn't fit a \(HostRenderTestPlan.pictureWidth / 2) "
+                        + "pixel row; the fixed record from now on (this one frame drawn turned)")
+            if let image = fixedImage { for l in layers { l.contents = image } }
+            showingFixed = true
+            return
+        }
+        for l in layers { l.contents = image }
+        if showingFixed || !perFrameSaid {
+            perFrameSaid = true
+            let ahead = s.map { String(format: "%.1f", (target - $0.hostTime) * 1000) } ?? "?"
+            AppLog.line("host render test: frames drawn per frame from the predicted head; frame \(frameNumber)'s record \(record.count) "
+                        + "bytes, pose time \(poseNs) ns on the glasses' clock (\(ahead) ms past the newest sample)")
+        }
+        showingFixed = false
     }
 
     private func removeRecords() {
@@ -453,6 +509,8 @@ final class HostRenderTest: ObservableObject {
         CATransaction.commit()
         layers.removeAll()
         layerWindow = nil
+        fixedImage = nil
+        showingFixed = true
         recordsDrawn = false
     }
 

@@ -5,7 +5,8 @@ import Foundation
 /// first try, in 2D at 1920x1200, never got the records read; Pocket XR for Android, XREAL's own iOS SDK and the Aura
 /// all point to 3D side by side.
 ///
-/// The record is fixed, built once and drawn unchanged on every frame (Android's 3D record test D, GlassesWarp.kt), in
+/// By default the record is fixed (frameRecord is the per-frame option's), built once and drawn unchanged on every frame
+/// (Android's 3D record test D, GlassesWarp.kt), in
 /// xreal-spatial-desk's format for the glasses' 3D input (lsrcard.c `payload` with two eyes): buffer mode 1, entries
 /// for eye 0 and eye 1, the GUID named (the remote tracker, 3DoF), signed tangents of one eye's half from a 1S's
 /// calibration, no turn (the identity), the plane far away, no pose time, frame 1. The same bytes go at x = 0 of each
@@ -62,6 +63,25 @@ public enum HostRenderTestPlan {
     public static func record(width: Int = pictureWidth, height: Int = pictureHeight) -> [UInt8] {
         let t = tangents(eyeWidth: width / 2, eyeHeight: height)
         return HostRender.record(.identity, tanX: t.x, tanY: t.y, poseNs: 0, frame: frame, named: true, eyes: 2)
+    }
+
+    /// A frame's own record, for frames drawn per frame (PoseTiming.Options.perFrame): the head pose [head] the frame
+    /// was drawn from, [poseNs] the time on the glasses' clock it was predicted for, frame number [frame]; otherwise as
+    /// the fixed record.
+    public static func frameRecord(head: Quat, poseNs: UInt64, frame: UInt64,
+                                   width: Int = pictureWidth, height: Int = pictureHeight) -> [UInt8] {
+        let t = tangents(eyeWidth: width / 2, eyeHeight: height)
+        return HostRender.record(head, tanX: t.x, tanY: t.y, poseNs: poseNs, frame: frame, named: true, eyes: 2)
+    }
+
+    /// The glasses' clock (ns) at host time [target] (seconds), from the newest sample's pair of times; 0 when there
+    /// is none or the result would not be a time (the record then says no pose time, as the fixed one).
+    public static func deviceNs(atHost target: Double, sampleHost: Double, sampleDeviceNs: UInt64) -> UInt64 {
+        guard sampleDeviceNs != 0, target.isFinite, sampleHost.isFinite else { return 0 }
+        let ahead = (target - sampleHost) * 1e9
+        guard abs(ahead) < 1e9 else { return 0 }
+        let r = Double(sampleDeviceNs) + ahead
+        return r > 0 ? UInt64(r) : 0
     }
 
     /// One eye's row of the record, RGBA, [width] / 2 pixels; nil if it doesn't fit.

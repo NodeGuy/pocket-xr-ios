@@ -50,12 +50,25 @@ public enum PoseTiming {
         public var bias = false
         /// Re-sent on a 1 kHz timer, the newest sample turned forward to the send time; else each sample as it comes.
         public var steady = false
+        /// The turn rate the lead uses: 0, the sample's own gyro (build 11); else fitted as a trend through the last
+        /// this many ms of orientations (RateFit), so one noisy reading doesn't throw a pose 40 ms out.
+        public var rateWindowMs = 0
+        /// Turn rates near zero faded out before the lead uses them (RateFit.fade), so a still head doesn't shimmer.
+        public var fadeTinyTurns = false
+        /// The test's frames: false, one fixed picture drawn straight ahead (record: no turn, pose time 0, frame 1);
+        /// true, every frame drawn from the predicted head pose, the record carrying that pose, the time it was
+        /// predicted for and a frame number counting up.
+        public var perFrame = false
 
-        public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false) {
+        public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
+                    rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
             self.steady = steady
+            self.rateWindowMs = rateWindowMs
+            self.fadeTinyTurns = fadeTinyTurns
+            self.perFrame = perFrame
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -63,9 +76,16 @@ public enum PoseTiming {
 
         public static let leadRange = 0...40
         public static let leadStep = 5
+        /// The rate windows offered, ms (0: the sample's own gyro).
+        public static let rateWindows = [0, 10, 20, 30]
+
+        /// Whether the lead's rate comes from the fit (else the sample's own gyro, exactly as build 11).
+        public var fitsRate: Bool { rateWindowMs > 0 || fadeTinyTurns }
 
         public var description: String {
-            "lead \(leadMs) ms, velocity \(velocity), bias \(bias ? "on" : "off"), \(steady ? "steady 1 kHz" : "bursts")"
+            "lead \(leadMs) ms, rate \(rateWindowMs > 0 ? "fitted over \(rateWindowMs) ms" : "the sample's gyro")"
+                + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
+                + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame" : "fixed")"
         }
     }
 
@@ -129,13 +149,108 @@ public enum PoseTiming {
     }
 
     /// One pose to send: stamped [leadNs] after the sample's own [deviceNs] (kept rising by [stamper]), its orientation
-    /// turned forward by the time the stamp really gives, so the two always agree. nil for a sample with no stamp.
-    public static func pose(_ s: HeadSample, leadNs: UInt64, options: Options, stamper: inout Stamper) -> [UInt8]? {
+    /// turned forward by the time the stamp really gives, so the two always agree. [leadRate]: the rate to turn it
+    /// forward by (head axes, rad/s), the sample's own gyro when nil. Angular velocity in its field is always the
+    /// sample's own. nil for a sample with no stamp.
+    public static func pose(_ s: HeadSample, leadNs: UInt64, options: Options, stamper: inout Stamper,
+                            leadRate: SIMD3<Double>? = nil) -> [UInt8]? {
         guard s.deviceNs != 0 else { return nil }
         let stamp = stamper.stamp(s.deviceNs &+ leadNs, device: s.deviceNs)
         let ahead = Double(Int64(bitPattern: stamp &- s.deviceNs)) / 1e9
-        let q = predict(s.orientation, rate: s.rate, seconds: ahead)
+        let q = predict(s.orientation, rate: leadRate ?? s.rate, seconds: ahead)
         return HostRender.poseFrame(q, deviceNs: stamp, extras: extras(options, q: q, rate: s.rate, bias: s.bias))
+    }
+
+    // MARK: the fitted turn rate
+
+    /// The head's turn rate as a trend through its recent orientations, rather than one gyro reading: each kept
+    /// orientation is written as a small turn away from the newest one (its rotation vector, head axes), and a straight
+    /// line is fitted through those turns against time, least squares, one axis at a time. Its slope is the rate.
+    /// Noise in one reading moves the slope by a fraction, where it would move a one-sample prediction in full.
+    public struct RateFit: Sendable {
+        /// Orientations kept no longer than this, ns.
+        public static let keepNs: UInt64 = 60_000_000
+        /// Rates below about this are faded out by fade(), rad/s (about 3 degrees a second).
+        public static let fadeBelow = 0.05
+        /// Fewer orientations than this in the window give no fit.
+        public static let minPoints = 3
+
+        private var points = [(ns: UInt64, q: Quat)]()
+        public init() {}
+
+        public mutating func reset() { points.removeAll(keepingCapacity: true) }
+
+        /// One orientation at [ns] (the glasses' clock). A time at or before the newest kept is a glitch or a restart:
+        /// a step back of over a second starts again, a smaller one is skipped.
+        public mutating func add(_ q: Quat, ns: UInt64) {
+            guard ns != 0, HeadMath.isFinite(q) else { return }
+            if let last = points.last {
+                if ns <= last.ns {
+                    if last.ns - ns > 1_000_000_000 { points.removeAll(keepingCapacity: true) } else { return }
+                }
+            }
+            points.append((ns, q))
+            let oldest = ns > Self.keepNs ? ns - Self.keepNs : 0
+            if let cut = points.firstIndex(where: { $0.ns >= oldest }), cut > 0 { points.removeFirst(cut) }
+        }
+
+        /// The rate over the last [windowNs] up to the newest orientation, head axes at the newest, rad/s; nil with too
+        /// few points or no spread in time.
+        public func rate(windowNs: UInt64) -> SIMD3<Double>? {
+            guard let newest = points.last, windowNs > 0 else { return nil }
+            let from = newest.ns > windowNs ? newest.ns - windowNs : 0
+            let inv = newest.q.conjugate
+            var ts = [Double](), rs = [SIMD3<Double>]()
+            for p in points.reversed() {
+                guard p.ns >= from else { break }
+                ts.append(-Double(newest.ns - p.ns) / 1e9)
+                rs.append(Self.rotationVector(inv * p.q))
+            }
+            guard ts.count >= Self.minPoints else { return nil }
+            let n = Double(ts.count)
+            let tMean = ts.reduce(0, +) / n
+            var rMean = SIMD3<Double>(0, 0, 0)
+            for r in rs { rMean += r }
+            rMean /= n
+            var stt = 0.0
+            var str = SIMD3<Double>(0, 0, 0)
+            for (t, r) in zip(ts, rs) {
+                let dt = t - tMean
+                stt += dt * dt
+                str += dt * (r - rMean)
+            }
+            guard stt > 1e-12 else { return nil }
+            let w = str / stt
+            return w.x.isFinite && w.y.isFinite && w.z.isFinite ? w : nil
+        }
+
+        /// [w] with rates near zero faded out smoothly: scaled by |w|² / (|w|² + fadeBelow²), so a still head's noise
+        /// goes to almost nothing, fadeBelow keeps half, and a real turn (ten times it) keeps 99%.
+        public static func fade(_ w: SIMD3<Double>) -> SIMD3<Double> {
+            let m2 = (w * w).sum()
+            let d2 = fadeBelow * fadeBelow
+            guard m2 > 0, m2.isFinite else { return SIMD3(0, 0, 0) }
+            return w * (m2 / (m2 + d2))
+        }
+
+        /// The rotation vector (axis times angle, radians) of the unit quaternion [q], the shorter way round.
+        static func rotationVector(_ q: Quat) -> SIMD3<Double> {
+            var q = q.normalized
+            if q.w < 0 { q = Quat(-q.w, -q.x, -q.y, -q.z) }
+            let v = SIMD3(q.x, q.y, q.z)
+            let s = (v * v).sum().squareRoot()
+            guard s > 1e-12 else { return v * 2 }
+            return v * (2 * atan2(s, q.w) / s)
+        }
+    }
+
+    /// The rate the lead uses under [options]: nil (the sample's own gyro, as build 11) unless fitting is on; the fit
+    /// over the window (or the sample's gyro when the window is 0 or the fit has too few points), faded if asked.
+    public static func leadRate(_ options: Options, fit: RateFit, sample: HeadSample) -> SIMD3<Double>? {
+        guard options.fitsRate else { return nil }
+        var w = sample.rate
+        if options.rateWindowMs > 0, let f = fit.rate(windowNs: UInt64(options.rateWindowMs) * 1_000_000) { w = f }
+        return options.fadeTinyTurns ? RateFit.fade(w) : w
     }
 
     // MARK: the timing statistics

@@ -25,6 +25,10 @@ public final class HostRenderLink: @unchecked Sendable {
     private var options = PoseTiming.Options.baseline
     private var stamper = PoseTiming.Stamper()
     private var newest: HeadSample?
+    /// The recent orientations, for a lead with a fitted rate (PoseTiming.RateFit).
+    private var fit = PoseTiming.RateFit()
+    /// The recentre count of the last sample fitted: a recentre turns the orientations' frame, so the fit starts again.
+    private var fitRecentres = -1
     private var timing = PoseTiming.Stats()
     private var ticking = false
     /// Steady sending: the newest sample is not re-sent once it is older than this (the stream stalled).
@@ -37,6 +41,8 @@ public final class HostRenderLink: @unchecked Sendable {
         // A fresh stamper each start: a test run's lead or steady sending leaves the last stamp ahead of the glasses'
         // clock, and the plain stream after it must send exactly each sample's own stamp, never one turned forward.
         stamper = PoseTiming.Stamper()
+        fit.reset()
+        fitRecentres = -1
         let spawn = !running
         if spawn { running = true }
         let tick = options.steady && !ticking
@@ -71,9 +77,15 @@ public final class HostRenderLink: @unchecked Sendable {
         guard s.deviceNs != 0 else { return }
         lock.lock(); defer { lock.unlock() }
         newest = s
+        if s.recentres != fitRecentres {
+            fit.reset()
+            fitRecentres = s.recentres
+        }
+        fit.add(s.orientation, ns: s.deviceNs)
         guard wanted, fd >= 0, !options.steady else { return }
         let lead = UInt64(max(0, options.leadMs)) * 1_000_000
-        guard let frame = PoseTiming.pose(s, leadNs: lead, options: options, stamper: &stamper) else { return }
+        guard let frame = PoseTiming.pose(s, leadNs: lead, options: options, stamper: &stamper,
+                                          leadRate: PoseTiming.leadRate(options, fit: fit, sample: s)) else { return }
         sendLocked(frame, stamp: stamper.sent, sampleTime: s.hostTime)
     }
 
@@ -97,7 +109,8 @@ public final class HostRenderLink: @unchecked Sendable {
                 let age = max(0, now - s.hostTime)
                 if age < Self.steadyStaleS {
                     let lead = UInt64((age + Double(max(0, options.leadMs)) / 1000) * 1e9)
-                    if let frame = PoseTiming.pose(s, leadNs: lead, options: options, stamper: &stamper) {
+                    if let frame = PoseTiming.pose(s, leadNs: lead, options: options, stamper: &stamper,
+                                                   leadRate: PoseTiming.leadRate(options, fit: fit, sample: s)) {
                         sendLocked(frame, stamp: stamper.sent, sampleTime: s.hostTime)
                     }
                 }
@@ -151,6 +164,12 @@ public final class HostRenderLink: @unchecked Sendable {
     public var fed: Bool {
         lock.lock(); defer { lock.unlock() }
         return lastSentAt > 0 && ProcessInfo.processInfo.systemUptime - lastSentAt < Self.fedS
+    }
+
+    /// The newest fused sample taken (streaming or not), for the time a frame's pose is predicted for.
+    public var newestSample: HeadSample? {
+        lock.lock(); defer { lock.unlock() }
+        return newest
     }
 
     /// The newest pose sent, ns on the glasses' clock (0 before any).

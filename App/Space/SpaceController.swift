@@ -62,6 +62,11 @@ final class SpaceController: ObservableObject {
     private(set) var pointerDistance = SpaceLayout.defaultDistance
     private(set) var hover: SpaceHit?
     private(set) var head = Quat.identity
+    /// The time (host seconds) the frame just drawn was predicted for, while the host render test draws per frame.
+    private(set) var frameTarget = 0.0
+    /// The frame just drawn followed the predicted head for the host render test's per-frame records (else it was drawn
+    /// straight ahead, or otherwise, and the fixed record, no turn, goes with it).
+    private(set) var headIsDrawnPerFrame = false
     /// Head tracking choices (Control Center): tracking on or off, stay in place or Smooth Follow; drawing smoothing
     /// and the Still lock on, as on the other platforms.
     @Published private(set) var tracking = SpaceSettings()
@@ -273,6 +278,7 @@ final class SpaceController: ObservableObject {
 
     func tick(now: Double, period: Double, view: SpaceView) {
         view.pinned = desktopPinned
+        headIsDrawnPerFrame = false
         // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D, and so is host render
         // (its record is proven for one picture for both eyes).
         let stereo = !desktop && !steady && !hostRenderUsed
@@ -285,9 +291,21 @@ final class SpaceController: ObservableObject {
             // The glasses hold the canvas, or Desktop mode draws a flat desktop: the app draws head locked.
             head = .identity
         } else if HostRenderTest.shared.recordsDrawn {
-            // The host render test's record says no turn: the Space is drawn from straight ahead, and glasses that take
-            // host render turn it to the head themselves, so the windows stay put in the room.
-            head = .identity
+            // The host render test's fixed record says no turn: the Space is drawn from straight ahead, and glasses that
+            // take host render turn it to the head themselves, so the windows stay put in the room. Drawn per frame, the
+            // Space follows the predicted head and each frame's record says that pose and the time it is for.
+            if HostRenderTest.shared.drawsPerFrame {
+                // In the room, never Smooth Follow (its follow-relative pose isn't the streamed one, which the glasses
+                // would warp to and undo the follow) nor head scroll: the record must be the pose the glasses track.
+                var options = TrackingOptions(tracking)
+                options.mode = .bodyAnchor
+                options.headScroll = false
+                head = Probe.shared.drawPose(now: now, framePeriod: period, options: options)
+                frameTarget = HeadPose.drawTarget(now: now, framePeriod: period, options: options)
+                headIsDrawnPerFrame = true
+            } else {
+                head = .identity
+            }
         } else if headTracked {
             let before = head
             head = Probe.shared.drawPose(now: now, framePeriod: period, options: TrackingOptions(tracking))
