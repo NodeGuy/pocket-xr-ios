@@ -279,6 +279,14 @@ not have warped these frames. What the SDK sent:
   matching HMD info's unenlarged tangents. The full 1200 rows give 27.4 deg. Pocket XR's fixed 25.8 deg is about
   4-6% off in both modes; computing it from factory calibration (10015), as the SDK does, would fix that.
 
+- **Second recording, window dragged onto the glasses first:** the window went full screen on the glasses but they
+  showed black (cursor visible, no cube). Frame info now ran at 59.9 a second, the glasses' rate (the first run's
+  117 followed the Mac's display), so the SDK was drawing every frame. Poses again raw at 50 Hz, frames again
+  75.5 ms ahead; again no 205 and no 10281. The glasses were already in 3840x1080 (10078 read 5), so no 10079. The
+  pose GUID changes per run (0x23e5, then 0x2432; frame info carries the same). Player.log only repeated "Custom log
+  error handler: string pointer is null". Possibly SDK 3.1.2 doesn't fully support the 1S (it also failed to find
+  the 1S's screen).
+
 So the SDK's method is: draw 75 ms ahead, say in frame info which pose each frame was drawn for, stream raw poses
 at 50 Hz. Whether that looks better than Pocket XR's on fast turns needs the cube on the glasses.
 
