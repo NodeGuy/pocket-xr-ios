@@ -33,7 +33,7 @@ jobs:
             if [ -z "${!v}" ]; then echo "Secret $v is missing: see docs/APPSTORE-SETUP.md"; exit 1; fi
           done
 
-      - name: Use Xcode 26 or newer
+      - name: Use Xcode 26
         run: bash scripts/use-xcode-26.sh
 
       - name: Make Moonlight's three copies (PC screens)
