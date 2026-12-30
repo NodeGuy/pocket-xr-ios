@@ -30,8 +30,10 @@ public final class GlassesNetLog: @unchecked Sendable {
             // 31 Dec: who orders an exit from host render, and what came just before. On an Aura (upstream Android's
             // logs) Dove's FlingerCtrl::SetSceneMode 0 came 4 ms before Flinger's "scene_mode changed", after
             // StartDpRender and PerceptionRecenter; and the poses' connection logs a keepalive check as it opens.
-            // "SceneMode" also keeps the glasses' own echo of ours (SetGlassesSceneMode), to tell our exit from theirs.
-            + "|SceneMode|DpRender|PerceptionRecenter|keepalive|new connection",
+            // SetGlassesSceneMode is the glasses' own echo of ours, to tell our exit from theirs. Each came once in
+            // build 30's 53 s run (none among its 30 most common kinds), so they cannot flood the log.
+            + "|SetSceneMode|SetGlassesSceneMode|StartDpRender|StopDpRender|DpRender Stopped|PerceptionRecenter|"
+            + "check keepalive|LeopardServer new connection",
         options: [.caseInsensitive])
 
     /// Whether [line] is one worth keeping.

@@ -997,7 +997,7 @@ final class HostRenderTest: ObservableObject {
         // With scene mode 1 never sent the poses alone started host render: scene mode 0 goes out all the same.
         let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries,
                                                                  posesOnLink: streaming && !sceneAsked ? links : nil),
-                                                         timeoutS: 45) // an unconfirmed Frame Rate Boost off may come first
+                                                         timeoutS: 30)
         let posesOnly = "scene mode 1 was never sent, and the glasses leave host render when the record and the poses stop"
         if let off, let r = off.result {
             AppLog.line("host render test: scene mode 0 answered, result \(r)")
@@ -1065,7 +1065,8 @@ final class HostRenderTest: ObservableObject {
         await Task.yield()
         AppLog.line("host render test: 3D side by side \(confirmed3D ? "was confirmed (10273 read 1)" : "was not confirmed"); the glasses are "
                     + "left in whatever mode they are in now (screen \(screenText())), no 2D asked; only scene mode and the glasses' log "
-                    + "were put back (and Frame Rate Boost, if this run set it on: the lines above), and the settings jobs held during the test now run")
+                    + "were put back (and Frame Rate Boost set off, if an earlier run had left it on: the lines above), and the settings jobs "
+                    + "held during the test now run")
         let summary = HostRenderTestPlan.summary(seen, sceneAnswer: sceneAnswer, sceneSent: sceneAsked, confirmed3D: confirmed3D, why: why,
                                                  noSceneMode: noScene)
         AppLog.line("host render test: done: \(summary)")

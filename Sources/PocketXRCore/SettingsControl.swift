@@ -208,11 +208,12 @@ public final class SettingsControl: @unchecked Sendable {
         set { UserDefaults.standard.set(newValue, forKey: sceneLeftOnKey) }
     }
     private var sceneOffUnanswered = 0
-    /// Build 27: the host render test set Frame Rate Boost on in this run (settings thread), to be set off as it ends.
+    /// Build 27: an off for Frame Rate Boost is due in this run (settings thread): set by the boost step, cleared by
+    /// testBoostOff as it starts.
     private var boostSetByTest = false
-    /// The test set Frame Rate Boost on and its off was not confirmed since, kept across launches (a lost link, a
-    /// quit). The next run of the test that gets a plain answer to its read sets it off first, whatever its switch
-    /// says and whether it reads on or off (the read is not known to follow the set).
+    /// A run of builds 27 to 30 set Frame Rate Boost on and its off was not confirmed since, kept across launches (a
+    /// lost link, a quit). The next run of the test that gets a plain answer to its read sets it off, whether it reads
+    /// on or off (the read is not known to follow the set). The test no longer sets it on, so nothing sets this now.
     static let boostLeftOnKey = "PXRFrameRateBoostLeftOn"
     private static var boostLeftOn: Bool {
         get { UserDefaults.standard.bool(forKey: boostLeftOnKey) }
@@ -1490,7 +1491,7 @@ extension SettingsControl {
                 plog("host render test: Frame Rate Boost: the control link is closed; it may be left on. The next run of the test sets it off")
                 return sent
             }
-            // The usual gap after the last set (the on itself, at the soonest): a set sent sooner was refused before.
+            // The usual gap after the last set: a set sent sooner was refused before.
             paceSet()
             let a: ControlWire.Answer? = (try? l.request("Frame Rate Boost off (10353, empty)", wait: 2) { try ControlWire.boostSetFrame($0, on: false) }) ?? nil
             lastSetAt = Date()
@@ -1519,8 +1520,9 @@ extension SettingsControl {
 
     /// Scene mode 0 up to [tries] times on [l] until answered, then the glasses' log off; the glasses' result, or nil.
     private func testSceneOff(_ l: ControlLink, tries: Int, byPoses: Bool) -> Int? {
-        // Build 27: Frame Rate Boost off first, if this run set it on, while the glasses' log is still on. Before scene
+        // Build 27: Frame Rate Boost off first, if one is still due, while the glasses' log is still on. Before scene
         // mode 0, not after: the poses still go until this step is done, and they alone would start host render again.
+        // (Since build 31 the boost step sends its off straight away, so none is due here; kept as a guard.)
         let boostOffSent = testBoostOff(l)
         defer {
             if netLogOn {

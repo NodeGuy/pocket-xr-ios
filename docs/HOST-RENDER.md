@@ -271,11 +271,13 @@ run under host render: the test was started and stopped again 2 s later, before 
 ("the windows rotate smoothly against the head") was the ordinary Space in the glasses' own Anchor. Still open: "we
 draw it" with the tilt held, and a quick turn with fixed frames.
 
-**Build 27 (not yet run): Frame Rate Boost, at the user's ask, to get 120 Hz without the glasses' Anchor.** XREAL's
+**Build 27: Frame Rate Boost, at the user's ask, to get 120 Hz without the glasses' Anchor. Given up in build 31:
+asked for with Anchor off, the picture went black (30 Dec); the switch is gone, and the test only sets it off if one of
+these runs left it on. What follows is how builds 27 to 30 did it.** XREAL's
 Android library has a Boolean pair by that name, read 10352 (0x2870) and set 10353 (0x2871), found by the user's own
 reading of that library; no capture shows either sent, and the same analysis could not show the 1S uses it (on another
 model the name is a higher display rate bought with half the rows). The test now reads 10352 after the glasses'
-log is on (if it opened), so their own lines may name what the read ran (lines with "boost" in them are kept). With
+log is on (if it opened), so their own lines may name what the read ran (lines with "FrameRateBoost" in them are kept). With
 "Frame Rate Boost: ask for it" (off by default) it sets 10353 = 1 only if that read is a plain flag reading off
 (`SettingsControl.plainFlag`: result 0, the usual shape of answer, no text, no second value), reads it back, logs the
 screen's mode again (with the switch on), and as the test ends sets it off before scene mode 0: paced as every set, twice at most, counted
@@ -898,8 +900,9 @@ beyond the visible edges so the warp doesn't pull blank borders into view.
 
 - No guessed commands: only ids seen in XREAL's own apps or SDK; `ControlWire.forbidden` (10079, 10325 to 10328)
   stays refused. One exception since build 27, at the user's ask: Frame Rate Boost's pair (10352, 10353) is known
-  from reading XREAL's Android library only, not from a capture. Only the host render test sends it, the read first
-  and the set only on a clean answer to it. Since build 29 the factory calibration's read (10015, an empty request)
+  from reading XREAL's Android library only, not from a capture. Only the host render test sends it: the read, and
+  since build 31 only an off, when a run of builds 27 to 30 left it on (asked for with Anchor off, it blacked the
+  picture). Since build 29 the factory calibration's read (10015, an empty request)
   goes out to a One once the head tracking stream reports: a read both Pocket XR for Android and xreal-spatial-desk
   send.
 - Firmware is read only to understand the pose path; nothing modifies or flashes the glasses.

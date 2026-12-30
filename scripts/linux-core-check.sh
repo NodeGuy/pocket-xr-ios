@@ -2,7 +2,7 @@
 # The core's unit tests and checks on Linux, in the official Swift image (Docker), for machines with no Swift of their
 # own (cloud sessions). Not the real thing: CI on a Mac is. Here a stand-in replaces the few parts of Apple's simd the
 # core uses, Glibc stands in for Darwin, and the socket code is patched only to compile (no socket is opened). The
-# repository is not touched: everything is copied to a fresh folder.
+# repository is not touched: everything is copied to a fresh folder. Linux only (GNU sed); no network in the container.
 #   bash scripts/linux-core-check.sh          (needs a running Docker daemon; pulls swift:6.1-noble once)
 set -euo pipefail
 R="$(cd "$(dirname "$0")/.." && pwd)"
@@ -68,8 +68,10 @@ done
 # Linux has no Library folder for the log.
 sed -i 's/FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)\[0\]/(FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first ?? URL(fileURLWithPath: "\/tmp"))/' "$W"/Sources/PocketXRCore/Log.swift "$W"/Sources/CoreChecks/Log.swift
 
-docker run --rm -v "$W":/w -w /w swift:6.1-noble bash -c '
+docker run --rm --network none -v "$W":/w -w /w swift:6.1-noble bash -c '
   set -o pipefail
   echo "== core checks"; swift run -q CoreChecks 2>&1 | grep -E "FAIL|core checks|error:" ; c=${PIPESTATUS[0]}
   echo "== unit tests"; swift test > test.log 2>&1; t=$?; grep -E "error:" test.log | head -20; grep -E "Executed [0-9]+ tests" test.log | tail -1
-  echo "checks exit $c, tests exit $t"; [ "$c" = 0 ] && [ "$t" = 0 ]'
+  echo "checks exit $c, tests exit $t"
+  rm -rf /w/.build /w/test.log   # made by root in the container: removed here, so the host can clear the folder
+  [ "$c" = 0 ] && [ "$t" = 0 ]'
