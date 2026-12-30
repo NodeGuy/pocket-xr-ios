@@ -192,6 +192,39 @@ in their own Anchor, and they log `config_gdc Task queue of size 1 is full, Disc
 under host render most of the warp were a plain shift and the full remap (which a roll needs) were set up rarely. Next:
 fixed frames, where the glasses do all the warping, with the head tilted slowly.
 
+**Build 25 again, fixed frames (the glasses do all the warping), Anchor, 120 Hz, the head tilted slowly:** with the
+roll in the poses the windows stay locked in the room while the head tilts, "not a single pixel", smoothly. With the
+roll left out of the poses they turn with the head in discrete steps. A picture warped by our poses alone could not
+move against the display at all with no roll in them, so the glasses also turn the picture by something of their own
+(their gyro is the obvious candidate) and come back to our pose in steps. The size of a step, and whether it is a
+threshold or a period, is not measured. What follows: the poses sent must agree with the head's real motion, roll
+included, and leaving the roll out is not a way round the tilt. No quick turn was made in this run, so whether the
+tilt at a quick turn's end shows with fixed frames is still open.
+
+**What the tilt after a quick turn is, as far as the numbers go.** Build 24's three clean quick turns read, against
+gravity: roll 0.7 before, 1.6 as the turn ended, 2.5 after 2 s calm; 2.6, -3.6, -2.7; -2.8, 4.2, 4.4. The roll that
+stays is the head's own (a head turned 60 degrees to one side is rolled about 5): the tracking would let an error go
+at 1/s, and it stays. The glasses counted no frame not shown, skipped or with a pose error in that run, so frames
+thrown away in the turn are not it either. The glasses' own Anchor shows the same roll, smoothly through the turn.
+What is wrong under host render with frames drawn per frame is that it arrives in a step as the turn ends. Why is not
+known. Two things could do it, and build 26 has a switch for each:
+
+- The glasses handle a roll we drew into a frame differently from one their warp adds. With fixed frames their warp
+  does the whole roll and it is smooth (slowly, at least).
+- Our pose leaves the gyro's path for a moment in a quick turn: the sensor sits ahead of the neck, starting and
+  stopping a turn pushes it sideways by 2 to 3 m/s2, the 10 percent magnitude check lets that through, and `kp` pulls
+  the tilt 1 to 2.5 degrees towards the lean and back. By the fixed frames' run the glasses would show that as steps.
+  An estimate from the turn's speed, not a measurement; the 0.2 to 0.9 degrees between "as it ended" and "after 2 s"
+  above is the part of it still there as the turn ends.
+
+**Build 26 (not yet run):** two switches, both on by default and both changeable in a run.
+"Head roll: the glasses turn it" (`PoseTiming.Options.rollByWarp`): frames are drawn without the head's roll and their
+details say so, the poses keep it, so the glasses' warp does the whole roll as it does with fixed frames. The corners
+the warp turns in from outside the frame are black. "Tilt in a quick turn: gyro alone" (`holdTilt`,
+`HeadFusion.setTiltHold`): above 25 deg/s and for 300 ms after, for 2 s in one go at most, the tracking's tilt follows
+the gyro alone. Only while the test streams its poses (the app's own drawing reads the same tracking in that time);
+as always otherwise. The run's last lines say in how many of the tracking's steps the tilt was held.
+
 **Also learnt:**
 
 - The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,

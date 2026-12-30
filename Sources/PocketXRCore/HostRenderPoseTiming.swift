@@ -143,12 +143,21 @@ public enum PoseTiming {
         /// turn the scene was seen tilted about 5 degrees; with this on, a tilt that stays is the glasses' own doing.
         /// The angular velocity fields (Velocity) are not levelled: they stay the real head's, best left off with this.
         public var noRoll = false
+        /// The host render test only (build 26): the head fusion's tilt follows the gyro alone while the head turns
+        /// faster than tiltHoldDegS (HeadFusion.setTiltHold), so the poses don't wander from the gyro through a quick
+        /// turn. The app sets the fusion; nothing in the pose's bytes says so.
+        public var holdTilt = false
+        /// The host render test only (build 26): frames are drawn with the head's roll left out and say so in their
+        /// details, while the poses sent keep it, so the glasses' warp does the whole roll. That is how the roll is
+        /// handled with fixed frames, where a slow tilt of the head was smooth and locked (build 25's last run). The
+        /// app's drawing reads this; the poses' bytes are as without it. noRoll wins if both are set.
+        public var rollByWarp = false
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
                     framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true,
                     noSceneMode: Bool = false, recordVaries: RecordVaries = .all, smallRecordBothEyes: Bool = false,
-                    noRoll: Bool = false) {
+                    noRoll: Bool = false, holdTilt: Bool = false, rollByWarp: Bool = false) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -164,6 +173,8 @@ public enum PoseTiming {
             self.recordVaries = recordVaries
             self.smallRecordBothEyes = smallRecordBothEyes
             self.noRoll = noRoll
+            self.holdTilt = holdTilt
+            self.rollByWarp = rollByWarp
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -186,10 +197,16 @@ public enum PoseTiming {
                 : "re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), scene mode \(sceneFirst ? "before" : "after") the poses"
             let record: String = frameInfo ? ", small record on \(smallRecordBothEyes ? "both eyes" : "the left eye only")"
                 : ", record varies: " + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)")
-            let roll: String = noRoll ? ", roll left out (level with the head)" : ""
-            return poses + scene + record + roll
+            let warp: String = rollByWarp ? ", roll by the glasses' warp (frames drawn without it)" : ""
+            let roll: String = noRoll ? ", roll left out (level with the head)" : warp
+            let tilt: String = holdTilt ? ", tilt held in a turn" : ""
+            return poses + scene + record + roll + tilt
         }
     }
+
+    /// The head's turn rate above which Options.holdTilt holds the tilt, degrees a second: above an attentive head's
+    /// drift, below any turn that pushes the sensor about.
+    public static let tiltHoldDegS = 25.0
 
     /// [q] (head -> world) with its roll taken out: it looks the same way, and the head's right side is level in [q]'s
     /// own world. The same quaternion sign as [q], so a run of poses stays continuous through a heading of 180 degrees.

@@ -269,3 +269,100 @@ final class Build25Tests: XCTestCase {
         XCTAssertFalse(PoseTiming.Options().description.contains("roll left out"))
     }
 }
+
+/// Build 26: the tilt hold.
+final class Build26Tests: XCTestCase {
+    /// A level head on a One (raw y down: gravity's reaction reads -9.8 on y) that turns about its up axis at
+    /// [turnDegS] for [turnS] while the sensor is pushed sideways by [sideways] m/s2, then rests for [restS]. The
+    /// roll against the level after it, degrees.
+    private func rollAfterTurn(hold: Double, turnDegS: Double = 200, turnS: Double = 0.3, sideways: Double = 3,
+                               restS: Double = 0.05) -> (roll: Double, fusion: HeadFusion) {
+        let f = HeadFusion(axes: .one)
+        f.setTiltHold(rateDegS: hold)
+        var t: UInt64 = 1_000_000
+        func feed(_ seconds: Double, gyroY: Double, accelX: Double) {
+            for _ in 0..<Int((seconds * 1000).rounded()) {
+                f.report(ImuSample(timestampNs: t, gyro: SIMD3(0, gyroY, 0), accel: SIMD3(accelX, -9.8, 0)), arrived: Double(t) / 1e9)
+                t += 1_000_000
+            }
+        }
+        feed(1, gyroY: 0, accelX: 0)
+        feed(turnS, gyroY: turnDegS * .pi / 180, accelX: sideways)
+        feed(restS, gyroY: 0, accelX: 0)
+        let level = (f.recentreTilt * f.view()).normalized
+        return (TurnWatch.rollDeg(level), f)
+    }
+
+    func testAQuickTurnsSidewaysPushLeansTheTiltOnlyWithoutTheHold() {
+        let before = rollAfterTurn(hold: 0)
+        let held = rollAfterTurn(hold: PoseTiming.tiltHoldDegS)
+        XCTAssertGreaterThan(abs(before.roll), 1, "as always: the push reads as a lean and the tilt follows it")
+        XCTAssertLessThan(abs(held.roll), 0.05, "held: gyro alone through the turn and just after")
+        XCTAssertEqual(before.fusion.tiltHold.held, 0)
+        // The turn's 300 steps and the 50 of rest after, all within the hold.
+        XCTAssertEqual(held.fusion.tiltHold.held, 350)
+    }
+
+    func testTheHoldEndsAndTheTiltFollowsGravityAgain() {
+        // A slow turn is under the hold's rate: the accelerometer is followed all the way.
+        let slow = rollAfterTurn(hold: PoseTiming.tiltHoldDegS, turnDegS: 10, turnS: 0.3, sideways: 3)
+        XCTAssertEqual(slow.fusion.tiltHold.held, 0)
+        XCTAssertGreaterThan(abs(slow.roll), 0.5)
+        // After a quick turn the hold lasts tiltHoldAfterNs past its last fast sample: the turn's 300 steps and the
+        // 299 that end before it does.
+        let f = rollAfterTurn(hold: PoseTiming.tiltHoldDegS, restS: 1).fusion
+        XCTAssertEqual(f.tiltHold.held, 300 + Int(HeadFusion.tiltHoldAfterNs / 1_000_000) - 1)
+        // Off again: a fast sample is not held. The run fed 2300 samples a millisecond apart from 1 ms on.
+        f.setTiltHold(rateDegS: 0)
+        let was = f.tiltHold
+        f.report(ImuSample(timestampNs: 2_301_000_000, gyro: SIMD3(0, 5, 0), accel: SIMD3(0, -9.8, 0)), arrived: 2.301)
+        XCTAssertEqual(f.tiltHold.held, was.held)
+        XCTAssertEqual(f.tiltHold.steps, was.steps + 1, "the sample was used")
+    }
+
+    func testAHeadThatNeverSlowsIsCorrectedAgainAfterTwoSeconds() {
+        // Three seconds of turning: held from the first fast sample for tiltHoldMaxNs (2001 samples a millisecond
+        // apart), then the accelerometer again although the head still turns, and not held in the rest after either.
+        let long = rollAfterTurn(hold: PoseTiming.tiltHoldDegS, turnS: 3, restS: 0.2)
+        XCTAssertEqual(long.fusion.tiltHold.held, Int(HeadFusion.tiltHoldMaxNs / 1_000_000) + 1)
+        XCTAssertGreaterThan(abs(long.roll), 0.3, "the push is followed in the turn's last second")
+        // Slow for tiltHoldAfterNs, and the next turn is held from its start again.
+        let f = rollAfterTurn(hold: PoseTiming.tiltHoldDegS, turnS: 3, restS: 1).fusion
+        let was = f.tiltHold.held
+        var t: UInt64 = 5_001_000_000
+        for _ in 0..<100 {
+            f.report(ImuSample(timestampNs: t, gyro: SIMD3(0, 3, 0), accel: SIMD3(0, -9.8, 0)), arrived: Double(t) / 1e9)
+            t += 1_000_000
+        }
+        XCTAssertEqual(f.tiltHold.held, was + 100)
+    }
+
+    func testTheOptionsSaySo() {
+        var o = PoseTiming.Options()
+        XCTAssertFalse(o.description.contains("tilt held"))
+        XCTAssertFalse(o.description.contains("roll"))
+        o.holdTilt = true
+        o.rollByWarp = true
+        XCTAssertTrue(o.description.contains("tilt held in a turn"))
+        XCTAssertTrue(o.description.contains("roll by the glasses' warp"))
+        o.noRoll = true
+        XCTAssertTrue(o.description.contains("roll left out"))
+        XCTAssertFalse(o.description.contains("roll by the glasses' warp"), "left out wins")
+        XCTAssertFalse(PoseTiming.Options.baseline.holdTilt)
+        XCTAssertFalse(PoseTiming.Options.baseline.rollByWarp)
+    }
+
+    func testThePosesKeepTheRollWhenTheWarpDoesIt() {
+        // rollByWarp changes the drawing only: the pose sent is byte for byte the one without it.
+        let q = (Quat.aboutY(0.4) * Quat.aboutX(0.1) * Quat(cos(0.05), 0, 0, sin(0.05))).normalized
+        let s = HeadSample(orientation: q, rate: .zero, hostTime: 1, recentres: 0, deviceNs: 1_000_000)
+        var o = PoseTiming.Options()
+        var first = PoseTiming.Stamper()
+        var second = PoseTiming.Stamper()
+        let plain = PoseTiming.pose(s, leadNs: 0, options: o, stamper: &first)
+        o.rollByWarp = true
+        XCTAssertNotNil(plain)
+        XCTAssertEqual(PoseTiming.pose(s, leadNs: 0, options: o, stamper: &second), plain)
+        XCTAssertEqual(plain, HostRender.poseFrame(q, deviceNs: 1_000_000))
+    }
+}

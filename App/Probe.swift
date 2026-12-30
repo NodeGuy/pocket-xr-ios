@@ -117,6 +117,27 @@ final class Probe: @unchecked Sendable {
         return f.view()
     }
 
+    /// Build 26, the host render test: the fusion's tilt hold (HeadFusion.setTiltHold), kept for a fusion made later.
+    func setTiltHold(rateDegS: Double) {
+        lock.lock()
+        tiltHoldDegS = rateDegS
+        let f = fusion
+        lock.unlock()
+        f.setTiltHold(rateDegS: rateDegS)
+    }
+
+    /// The steps the tilt hold left the accelerometer out of and all the fusion's steps (HeadFusion.tiltHold), and
+    /// which fusion they are: a fusion made later counts from nothing.
+    func tiltHold() -> (held: Int, steps: Int, fusion: ObjectIdentifier) {
+        lock.lock()
+        let f = fusion
+        lock.unlock()
+        let t = f.tiltHold
+        return (t.held, t.steps, ObjectIdentifier(f))
+    }
+
+    private var tiltHoldDegS = 0.0
+
     /// The last recentre's tilt (Android 1.6.41): the wallpaper is drawn with it taken back off, so it stays level.
     func recentreTilt() -> Quat {
         lock.lock()
@@ -136,6 +157,7 @@ final class Probe: @unchecked Sendable {
         mountDeg = mount
         if changed || mountChanged {
             fusion = HeadFusion(axes: a, mountPitchDeg: mount)
+            fusion.setTiltHold(rateDegS: tiltHoldDegS)
             pose = Probe.makePose(fusion)
             state.yawMinDeg = 0
             state.yawMaxDeg = 0

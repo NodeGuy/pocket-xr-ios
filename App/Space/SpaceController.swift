@@ -327,8 +327,9 @@ final class SpaceController: ObservableObject {
                     head = Probe.shared.drawPose(now: now, framePeriod: period, options: options)
                     frameTarget = HeadPose.drawTarget(now: now, framePeriod: period, options: options)
                 }
-                // Build 25: the roll left out of the drawn pose, as it is left out of the poses sent.
-                if HostRenderTest.shared.timing.noRoll {
+                // Build 25: the roll left out of the drawn pose, as it is left out of the poses sent. Build 26, the roll
+                // by the glasses' warp: left out of the drawn pose only (the frame's details carry the drawn pose).
+                if HostRenderTest.shared.timing.noRoll || HostRenderTest.shared.timing.rollByWarp {
                     headWithRoll = head
                     head = PoseTiming.withoutRoll(head)
                 }

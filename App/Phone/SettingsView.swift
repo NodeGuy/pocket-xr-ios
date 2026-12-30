@@ -208,11 +208,22 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .disabled(hostRenderTest.running)
-            // Build 25: the head's roll left out of the poses and the drawing (the Space level with the head), or
-            // followed (level with the room). May be changed during a run.
-            Picker(L("Head roll"), selection: Binding(get: { t.noRoll }, set: { v in edit { $0.noRoll = v } })) {
-                Text(L("Left out (level with my head)")).tag(true)
-                Text(L("Followed (level with the room)")).tag(false)
+            // The head's roll. Build 26, "The glasses turn it": frames drawn without it, the poses keep it, so the
+            // glasses' warp does the whole roll. "We draw it": in the frames and the poses, as before build 25.
+            // Build 25, "Left out": out of both (the Space level with the head). May be changed during a run.
+            Picker(L("Head roll"), selection: Binding<Int>(get: { t.noRoll ? 2 : (t.rollByWarp ? 1 : 0) }, set: { v in
+                edit { $0.noRoll = v == 2; $0.rollByWarp = v == 1 }
+            })) {
+                Text(L("The glasses turn it (new)")).tag(1)
+                Text(L("We draw it")).tag(0)
+                Text(L("Left out")).tag(2)
+            }
+            .pickerStyle(.segmented)
+            // Build 26: the tilt follows the gyro alone while the head turns fast, or the accelerometer at any speed
+            // as before. May be changed during a run.
+            Picker(L("Tilt in a quick turn"), selection: Binding(get: { t.holdTilt }, set: { v in edit { $0.holdTilt = v } })) {
+                Text(L("Gyro alone (new)")).tag(true)
+                Text(L("Accelerometer too (as before)")).tag(false)
             }
             .pickerStyle(.segmented)
         }

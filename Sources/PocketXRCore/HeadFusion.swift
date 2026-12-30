@@ -54,6 +54,14 @@ public final class HeadFusion: @unchecked Sendable {
     }
 
     static let kp = 1.0 // how hard tilt follows gravity, 1/s
+    /// Build 26, the host render test: while the tilt hold is on, the tilt stops following the accelerometer for this
+    /// long after the head last turned faster than the hold's rate. A quick turn's stop pushes the sensor sideways,
+    /// which the accelerometer reads as a lean; this outlasts it.
+    public static let tiltHoldAfterNs: UInt64 = 300_000_000
+    /// The longest the tilt is held in one go. A head that never slows would otherwise never be corrected, and the tilt
+    /// would drift with whatever the gyro's bias is off by; past this the accelerometer is followed again until the
+    /// head has been slow for tiltHoldAfterNs.
+    public static let tiltHoldMaxNs: UInt64 = 2_000_000_000
     static let restBlock = 500 // reports, half a second at 1 kHz
     // A worn head turning slowly once passed an older test and was learnt as bias (the windows crept sideways), so the
     // bias is learnt only from two seconds of real stillness: four quiet half seconds in a row, each axis's mean under
@@ -85,6 +93,12 @@ public final class HeadFusion: @unchecked Sendable {
     private var biasN = 0
     private var restRunMeans = [SIMD3<Double>]()
     private var gMag: Double?
+    // The tilt hold (setTiltHold): the rate above which the tilt is gyro alone, rad/s (0: never held, as always); the
+    // sample time the hold lasts to; and the steps it was held in.
+    private var tiltHoldRate = 0.0
+    private var tiltHeldUntil: UInt64 = 0
+    private var tiltHoldBegan: UInt64?
+    private var tiltHeldCount = 0
     private var wantRecentre = true
     private var recentreYaw = 0.0
     // The pitch the last recentre took as straight ahead, radians (0 on the horizon), and whether the recentre that
@@ -111,6 +125,28 @@ public final class HeadFusion: @unchecked Sendable {
     public private(set) var biasReady = false
     public private(set) var restBlocks = 0
     public private(set) var lastGyro = SIMD3<Double>(0, 0, 0)
+
+    /// Build 26, the host render test: while the head turns faster than [rateDegS] degrees a second, and for
+    /// tiltHoldAfterNs after, the tilt follows the gyro alone and the accelerometer is left out, for tiltHoldMaxNs in
+    /// one go at most; 0 (or anything not a positive number) follows it at any speed, as always.
+    ///
+    /// Why: the sensor sits in front of the neck, so a quick turn pushes it sideways and inwards by a few m/s2. That
+    /// passes the magnitude check (it changes the reading's length by a few percent only) and reads as a lean of 10 to
+    /// 25 degrees, which kp pulls the tilt towards for as long as it lasts: a degree or more a turn, let go again over
+    /// the next seconds. The glasses under host render turn the picture by their own gyro and take our poses in steps,
+    /// so a pose that wanders from the gyro through a turn shows as the scene tilting in a step as the turn ends.
+    public func setTiltHold(rateDegS: Double) {
+        lock.lock(); defer { lock.unlock() }
+        tiltHoldRate = rateDegS.isFinite && rateDegS > 0 ? rateDegS * .pi / 180 : 0
+        tiltHeldUntil = 0
+        tiltHoldBegan = nil
+    }
+
+    /// The steps the tilt hold left the accelerometer out of, and all the steps used so far.
+    public var tiltHold: (held: Int, steps: Int) {
+        lock.lock(); defer { lock.unlock() }
+        return (tiltHeldCount, stepCounts.used)
+    }
 
     /// The steps used and dropped so far, for the glasses report.
     public var steps: FusionSteps {
@@ -191,8 +227,25 @@ public final class HeadFusion: @unchecked Sendable {
         learnBias(g, s.timestampNs)
         var w = g - bias
         lastGyro = w
+        // The tilt hold: gyro alone while the head turns fast and for a moment after. A stamp that steps back would
+        // leave the hold's end far ahead, so a hold with more than its own length left is over.
+        var tiltHeld = false
+        if tiltHoldRate > 0 {
+            if (w * w).sum().squareRoot() > tiltHoldRate { tiltHeldUntil = s.timestampNs &+ Self.tiltHoldAfterNs }
+            let left = Int64(bitPattern: tiltHeldUntil &- s.timestampNs)
+            let inHold = tiltHeldUntil != 0 && left > 0 && left <= Int64(Self.tiltHoldAfterNs)
+            if !inHold {
+                tiltHoldBegan = nil
+            } else {
+                let began = tiltHoldBegan ?? s.timestampNs
+                tiltHoldBegan = began
+                let run = Int64(bitPattern: s.timestampNs &- began)
+                tiltHeld = run >= 0 && run <= Int64(Self.tiltHoldMaxNs)
+            }
+            if tiltHeld { tiltHeldCount += 1 }
+        }
         // Tilt: the accelerometer reads the reaction to gravity, "up", in head axes.
-        if an > 0, let gm = gMag, abs(an / gm - 1) < 0.1 {
+        if !tiltHeld, an > 0, let gm = gMag, abs(an / gm - 1) < 0.1 {
             let upEst = q.conjugate.rotate(SIMD3(0, 1, 0))
             let am = a / an
             let e = SIMD3(

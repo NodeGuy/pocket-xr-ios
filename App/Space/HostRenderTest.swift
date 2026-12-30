@@ -47,11 +47,13 @@ final class HostRenderTest: ObservableObject {
     @Published private(set) var timing = HostRenderTest.defaults
 
     /// What the test starts with: frames drawn per frame, their details over the network, scene mode 1 not sent, the
-    /// head's roll left out (build 25).
+    /// tilt held in a turn and the roll by the glasses' warp (build 26). Left out of the poses too (build 25), the
+    /// glasses took the roll in steps.
     private static var defaults: PoseTiming.Options {
         var o = networkOnly(.baseline, perFrame: true)
         o.noSceneMode = true
-        o.noRoll = true
+        o.holdTilt = true
+        o.rollByWarp = true
         return o
     }
 
@@ -71,7 +73,10 @@ final class HostRenderTest: ObservableObject {
         guard o != timing else { return }
         timing = o
         AppLog.line("host render test: pose timing now \(o)\(running && streaming ? "" : " (applies when the test streams its poses)")")
-        if running && streaming { HostRenderLink.shared.setOptions(o) }
+        if running && streaming {
+            HostRenderLink.shared.setOptions(o)
+            Probe.shared.setTiltHold(rateDegS: o.holdTilt ? PoseTiming.tiltHoldDegS : 0)
+        }
     }
 
     /// The Space is to be drawn per frame (PoseTiming.Options.perFrame) while the records are up: SpaceController then
@@ -99,6 +104,8 @@ final class HostRenderTest: ObservableObject {
     /// Build 24: our streamed pose's roll across each quick turn (the scene was seen to tilt on one and stay tilted).
     private var turnWatch = TurnWatch()
     private var turnRecentres = -1
+    /// The fusion's tilt hold counts when the poses began (build 26), for the run's own share at the end.
+    private var tiltHoldAtStart: (held: Int, steps: Int, fusion: ObjectIdentifier)?
     private var networkSaid = false
     /// The 90 Hz re-entry is under way: its own scene 1 to 0 is not the glasses leaving host render.
     private var reentering = false
@@ -422,6 +429,8 @@ final class HostRenderTest: ObservableObject {
             return
         }
         HostRenderLink.shared.setOptions(timing)
+        Probe.shared.setTiltHold(rateDegS: timing.holdTilt ? PoseTiming.tiltHoldDegS : 0)
+        tiltHoldAtStart = Probe.shared.tiltHold()
         streaming = true
         HostRenderLink.shared.start()
         _ = HostRenderLink.shared.takeStats()
@@ -969,8 +978,20 @@ final class HostRenderTest: ObservableObject {
             if fi.sent + fi.failed > 0 { AppLog.line("host render test: frame info, last window: \(fi.sent) sent, \(fi.failed) not") }
         }
         HostRenderLink.shared.stop()
-        // The pose stream back as it always was, for "Glasses hold the Space".
+        // The pose stream back as it always was, for "Glasses hold the Space", and the fusion's tilt as it always was.
         HostRenderLink.shared.setOptions(.baseline)
+        if let began = tiltHoldAtStart {
+            let now = Probe.shared.tiltHold()
+            let steps = now.steps - began.steps
+            let held = now.held - began.held
+            if now.fusion != began.fusion {
+                AppLog.line("host render test: the head tracking was started afresh during the run; how often the tilt was held is not known")
+            } else if steps > 0, held >= 0, held <= steps, held > 0 || timing.holdTilt {
+                AppLog.line("host render test: the tilt followed the gyro alone in \(held) of the head tracking's \(steps) steps while the poses went (\(held * 100 / steps)%; the whole run, whatever the option was set to in it): above \(Int(PoseTiming.tiltHoldDegS)) deg/s and \(HeadFusion.tiltHoldAfterNs / 1_000_000) ms after, \(HeadFusion.tiltHoldMaxNs / 1_000_000_000) s in one go at most")
+            }
+        }
+        tiltHoldAtStart = nil
+        Probe.shared.setTiltHold(rateDegS: 0)
         let streamed = streaming
         streaming = false
         GlassesNetLog.shared.watch(nil)
