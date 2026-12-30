@@ -65,6 +65,22 @@ public final class GlassesNetLog: @unchecked Sendable {
 
     private var peer = ""
     private var bound = ""
+    /// Build 24: the kinds of line the glasses write (LineKinds), and how many first lines of a kind were shown.
+    private var kinds = LineKinds()
+    private var newShown = 0
+    private var newWindowStart = 0.0
+    private var newInWindow = 0
+    /// Lines are counted only between start and stop, so a reader still emptying its buffer after stop adds nothing.
+    private var counting = false
+    /// Kinds whose first line came while the per-second allowance was used up: shown at their next line.
+    private var waiting = Set<String>()
+    /// First lines of a kind shown: the first [newFree] as they come (the glasses' start-up), then at most
+    /// [newPerSecond] a second (so a kind first seen at a head turn still shows), [maxNewShown] in all, so an endless
+    /// variety can't fill Pocket XR's log.
+    static let newFree = 40
+    static let newPerSecond = 3
+    static let maxNewShown = 150
+    static let tallyTop = 30
     private var watcher: (@Sendable (String) -> Void)?
 
     /// Every kept line (keeps) as it comes, on a reader's thread, even past the log's 20 a second: the host render test
@@ -107,6 +123,11 @@ public final class GlassesNetLog: @unchecked Sendable {
         server = s
         peer = glasses
         rate = nil
+        kinds = LineKinds()
+        newShown = 0
+        newInWindow = 0
+        waiting = []
+        counting = true
         bound = local
         let t = Thread { [weak self] in self?.accept(s) }
         t.name = "glasses-log"
@@ -123,7 +144,46 @@ public final class GlassesNetLog: @unchecked Sendable {
         server = -1
         for c in conns { shutdown(c, SHUT_RDWR) }
         if s >= 0 { Darwin.close(s) }
+        let seen = kinds
+        kinds = LineKinds()
+        newShown = 0
+        counting = false
+        let unshown = waiting.count
+        waiting = []
         lock.unlock()
+        guard seen.lines > 0 else { return }
+        if unshown > 0 { plog("glasses log kinds: \(unshown) kinds came once, faster than they are shown, and were not shown") }
+        plog("glasses log kinds: \(seen.kinds) kinds in \(seen.lines) lines"
+            + (seen.other > 0 ? " (\(seen.other) more lines of kinds past the first \(LineKinds.maxKinds))" : "")
+            + "; the \(min(Self.tallyTop, seen.kinds)) most common:")
+        for line in seen.tally(top: Self.tallyTop) { plog("  \(line)") }
+    }
+
+    /// Counts [line]'s kind; true when it is the first of a kind, isn't shown anyway ([shownAnyway]) and may still be
+    /// shown.
+    private func firstOfKind(_ line: String, shownAnyway: Bool) -> Bool {
+        let kind = LineKinds.kind(String(line.prefix(400)))
+        let now = ProcessInfo.processInfo.systemUptime
+        lock.lock(); defer { lock.unlock() }
+        guard counting else { return false }
+        let first = kinds.add(kind: kind)
+        guard first || waiting.contains(kind) else { return false }
+        if shownAnyway {
+            waiting.remove(kind)
+            return false
+        }
+        guard newShown < Self.maxNewShown else { return false }
+        if newShown >= Self.newFree {
+            if now - newWindowStart >= 1 { newWindowStart = now; newInWindow = 0 }
+            guard newInWindow < Self.newPerSecond else {
+                if waiting.count < LineKinds.maxKinds { waiting.insert(kind) }
+                return false
+            }
+            newInWindow += 1
+        }
+        waiting.remove(kind)
+        newShown += 1
+        return true
     }
 
     private func accept(_ s: Int32) {
@@ -182,7 +242,12 @@ public final class GlassesNetLog: @unchecked Sendable {
                 buf.removeSubrange(...nl)
                 lines += 1
                 let kept = Self.keeps(line)
-                if (lines == 1 || kept) && allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
+                let first = firstOfKind(line, shownAnyway: lines == 1 || kept)
+                if lines == 1 || kept {
+                    if allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
+                } else if first {
+                    plog("glasses log [\(id)], a new kind of line: \(String(line.suffix(240)))")
+                }
                 if kept {
                     let r = HostRenderTestPlan.displayRate(line)
                     lock.lock()

@@ -94,6 +94,9 @@ final class HostRenderTest: ObservableObject {
     private var infoFailSaid = false
     /// The head's turn rate at each frame in the last 0.5 s (host seconds, degrees a second), for the drop log.
     private var recentSpeeds = [(Double, Double)]()
+    /// Build 24: our streamed pose's roll across each quick turn (the scene was seen to tilt on one and stay tilted).
+    private var turnWatch = TurnWatch()
+    private var turnRecentres = -1
     private var networkSaid = false
     /// The 90 Hz re-entry is under way: its own scene 1 to 0 is not the glasses leaving host render.
     private var reentering = false
@@ -679,6 +682,7 @@ final class HostRenderTest: ObservableObject {
         clockOffset = nil
         lastRecord = (HostRenderTestPlan.frame, record.count, 0, ProcessInfo.processInfo.systemUptime)
         recentSpeeds = []
+        turnWatch = TurnWatch()
         recordsSince = 0
         lengthChangesSince = 0
         checkedRecords = 0
@@ -700,6 +704,15 @@ final class HostRenderTest: ObservableObject {
             let degS = (s.rate * s.rate).sum().squareRoot() * 180 / .pi
             recentSpeeds.append((now, degS))
             recentSpeeds.removeAll { now - $0.0 > 0.5 }
+            // The head against the level room (as the wallpaper is drawn), from a sample that isn't stale.
+            if streaming, phase != .ending, now - s.hostTime < 0.5 {
+                if s.recentres != turnRecentres {
+                    turnRecentres = s.recentres
+                    turnWatch.headingMoved()
+                }
+                let level = (Probe.shared.recentreTilt() * s.orientation).normalized
+                if let line = turnWatch.add(level, degS: degS, t: now) { AppLog.line("host render test: \(line)") }
+            }
         }
         // Network only (build 22): frame info before each frame and the small record in the left eye's rows. A frame
         // whose frame info can't go out (before the pose stream is up, the test ending, a send that failed) gets the
@@ -964,6 +977,7 @@ final class HostRenderTest: ObservableObject {
             AppLog.line("host render test: encoder self-check (our bytes and image, not what leaves the phone): \(checkedRecords) records, "
                         + (badRecords == 0 ? "all exactly as encoded" : "\(badRecords) NOT as encoded"))
         }
+        if streamed { AppLog.line("host render test: \(turnWatch.summary)") }
         let result: String
         if !sceneAsked && !streamed && !seen.scene1 {
             result = L("Host render was not tried.")

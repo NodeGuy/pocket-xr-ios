@@ -124,3 +124,94 @@ final class Build23Tests: XCTestCase {
         XCTAssertEqual(HostRenderTestPlan.runS, 180)
     }
 }
+
+/// Build 24: the roll of our pose across a quick turn, and the kinds of line in the glasses' log.
+final class Build24Tests: XCTestCase {
+    /// A head rolled [deg] about its forward axis (z back), then nothing else.
+    private func rolled(_ deg: Double) -> Quat {
+        let h = deg * .pi / 360
+        return Quat(cos(h), 0, 0, sin(h))
+    }
+
+    func testRollReadsTheTurnAboutTheViewAxis() {
+        XCTAssertEqual(TurnWatch.rollDeg(.identity), 0, accuracy: 1e-9)
+        XCTAssertEqual(abs(TurnWatch.rollDeg(rolled(5))), 5, accuracy: 1e-6)
+        XCTAssertEqual(TurnWatch.rollDeg(rolled(5)), -TurnWatch.rollDeg(rolled(-5)), accuracy: 1e-9)
+        XCTAssertEqual(TurnWatch.rollDeg(Quat.aboutY(1.0)), 0, accuracy: 1e-9, "a heading alone is no roll")
+    }
+
+    func testAQuickTurnThatLeavesTheRollMovedIsReported() {
+        var w = TurnWatch()
+        XCTAssertNil(w.add(.identity, degS: 0, t: 0))
+        XCTAssertNil(w.add(rolled(2), degS: 150, t: 0.1))
+        XCTAssertNil(w.add(rolled(5), degS: 5, t: 0.3))
+        XCTAssertNil(w.add(rolled(5), degS: 5, t: 0.8), "not settled yet")
+        XCTAssertNil(w.add(rolled(5), degS: 50, t: 1.0), "still moving: the calm starts again")
+        XCTAssertNil(w.add(rolled(5), degS: 5, t: 1.2))
+        XCTAssertNil(w.add(rolled(5), degS: 5, t: 2.5), "calm since 1.0 s, not 0.3 s")
+        XCTAssertEqual(w.begun, 1)
+        XCTAssertEqual(w.turns, 0)
+        XCTAssertTrue(w.summary.contains("none measured"))
+        let line = w.add(rolled(5), degS: 5, t: 3.5)
+        XCTAssertNotNil(line)
+        XCTAssertTrue(line?.contains("quick turn 1") == true)
+        XCTAssertEqual(w.turns, 1)
+        XCTAssertEqual(w.largestChangeDeg, 5, accuracy: 1e-6)
+        XCTAssertNil(w.add(rolled(5), degS: 5, t: 3.6), "one line a turn")
+    }
+
+    func testTurnedTakesTheShorterWay() {
+        XCTAssertEqual(TurnWatch.turned(from: 170, to: -170), 20, accuracy: 1e-9)
+        XCTAssertEqual(TurnWatch.turned(from: -170, to: 170), -20, accuracy: 1e-9)
+        XCTAssertEqual(TurnWatch.turned(from: 10, to: 40), 30, accuracy: 1e-9)
+    }
+
+    func testSlowTurnsAndTheLineLimit() {
+        var w = TurnWatch()
+        XCTAssertNil(w.add(.identity, degS: 60, t: 0))
+        XCTAssertNil(w.add(.identity, degS: 5, t: 2))
+        XCTAssertEqual(w.turns, 0)
+        XCTAssertTrue(w.summary.contains("no quick turns"))
+        var t = 10.0
+        var lines = 0
+        for _ in 0..<(TurnWatch.maxLines + 5) {
+            _ = w.add(.identity, degS: 200, t: t)
+            _ = w.add(.identity, degS: 0, t: t + 0.1)
+            if w.add(.identity, degS: 0, t: t + 0.2 + TurnWatch.settleS) != nil { lines += 1 }
+            t += 5
+        }
+        XCTAssertEqual(w.turns, TurnWatch.maxLines + 5)
+        XCTAssertEqual(lines, TurnWatch.maxLines)
+    }
+
+    func testLineKinds() {
+        let a = "[2027-01-25 00:04:03.923] [908] [DEBUG] [Dove] FlingerInterface::SetPoseGuid 6360284796538585089:1"
+        let b = "[2027-01-25 00:06:52.878] [1727] [DEBUG] [Dove] FlingerInterface::SetPoseGuid 0:0"
+        XCTAssertEqual(LineKinds.kind(a), "[DEBUG] [Dove] FlingerInterface::SetPoseGuid #:#")
+        XCTAssertEqual(LineKinds.kind(a), LineKinds.kind(b))
+        XCTAssertEqual(LineKinds.kind("quad:3.09x1.74(-0.0029,-0.0078,-4.00)"), "quad:#x#(#,#,#)")
+        XCTAssertEqual(LineKinds.kind("reason: 0x1f at 7f3a9c0012ab"), "reason: # at #")
+        XCTAssertEqual(LineKinds.kind("t 0.12345678 n -12345678"), "t # n #", "digits alone are one number")
+        XCTAssertEqual(LineKinds.kind(String(repeating: "a b ", count: 60)).count, 100)
+        var k = LineKinds()
+        XCTAssertTrue(k.add(a))
+        XCTAssertFalse(k.add(b))
+        XCTAssertTrue(k.add("[x] [1] other 7"))
+        XCTAssertFalse(k.add(kind: "other #"))
+        XCTAssertEqual(k.lines, 4)
+        XCTAssertEqual(k.kinds, 2)
+        XCTAssertEqual(k.tally(top: 1), ["2 x [DEBUG] [Dove] FlingerInterface::SetPoseGuid #:#"])
+        // Each a different word (letters, so no number is replaced): a, b, ... ba, bb, ...
+        for i in 0..<(LineKinds.maxKinds + 10) {
+            // "g" on: no hex digit, so no word is taken for a hash.
+            var word = ""
+            for digit in String(i) {
+                let n = UInt8(digit.wholeNumberValue ?? 0)
+                word.append(Character(UnicodeScalar(UInt8(103) + n)))
+            }
+            _ = k.add("kind " + word)
+        }
+        XCTAssertEqual(k.kinds, LineKinds.maxKinds)
+        XCTAssertEqual(k.other, 12)
+    }
+}
