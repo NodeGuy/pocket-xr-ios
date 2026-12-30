@@ -290,10 +290,56 @@ final class SpaceController: ObservableObject {
     /// it"): this frame's pose before its roll was taken out; else nil.
     private var headWithRoll: Quat?
 
+    /// Build 32: while the host render test draws its records, each second with any late frame on the phone (a gap
+    /// between two frames of the display link over 1.5 frames, whatever was drawn in them) gets one line: how many,
+    /// and the longest gap. A stutter at half the rate shows as well as a single stall. Gaps of 5 s or more are the
+    /// app away, not a stall. (Timed when the link fires: a frame committed late after an on-time callback is not seen.)
+    private func noteTickGap(now: Double, period: Double) {
+        defer { lastTickAt = now }
+        guard lastTickAt > 0, HostRenderTest.shared.recordsDrawn else {
+            if lateInSecond > 0 {   // the test's last part-second
+                AppLog.line(String(format: "space: %d late frames in the last %.1f s, the longest %.0f ms after the one before",
+                                   lateInSecond, now - secondAt, longestInSecond * 1000))
+            }
+            lateInSecond = 0; longestInSecond = 0; secondAt = 0
+            return
+        }
+        if secondAt == 0 { secondAt = now }
+        let gap = now - lastTickAt
+        if gap > period * 1.5, gap < 5 {
+            lateInSecond += 1
+            longestInSecond = max(longestInSecond, gap)
+        }
+        guard now - secondAt >= 1 else { return }
+        if lateInSecond > 0 {
+            AppLog.line(String(format: "space: %d late frames in the last %.1f s, the longest %.0f ms after the one before",
+                               lateInSecond, now - secondAt, longestInSecond * 1000))
+        }
+        secondAt = now; lateInSecond = 0; longestInSecond = 0
+    }
+    private var lastTickAt = 0.0
+    private var secondAt = 0.0
+    private var lateInSecond = 0
+    private var longestInSecond = 0.0
+    /// Switches between frames drawn per frame and straight ahead: logged up to 10 in a window of 10 s, then counted
+    /// and the count logged when the next window starts (frame details failing on and off could flap every frame).
+    private func switchesSaid(now: Double) -> Bool {
+        if now - switchWindowAt >= 10 {
+            if switchesInWindow > 10 { AppLog.line("space: \(switchesInWindow - 10) more switches of host render frames not shown") }
+            switchWindowAt = now; switchesInWindow = 0
+        }
+        switchesInWindow += 1
+        return switchesInWindow <= 10
+    }
+    private var switchWindowAt = 0.0
+    private var switchesInWindow = 0
+
     /// The view's direction (yaw, pitch).
     var viewAim: SpaceAim { SpaceAim.of(head.rotate(SIMD3(0, 0, -1))) }
 
     func tick(now: Double, period: Double, view: SpaceView) {
+        noteTickGap(now: now, period: period)
+        let wasPerFrame = headIsDrawnPerFrame
         view.pinned = desktopPinned
         headIsDrawnPerFrame = false
         headWithRoll = nil
@@ -349,6 +395,11 @@ final class SpaceController: ObservableObject {
             frameStats.add(now: now, period: period, stepDeg: FrameStats.angleDeg(before, head))
         } else {
             head = Quat.aboutY(lookYawDeg * .pi / 180) * Quat.aboutX(lookPitchDeg * .pi / 180)
+        }
+        // Build 32: frames drawn straight ahead in the middle of the test (frame details down, or the test ending) look
+        // like a snap to the wearer; say when per-frame drawing stops and starts, so such a glitch can be told apart.
+        if HostRenderTest.shared.recordsDrawn, wasPerFrame != headIsDrawnPerFrame, switchesSaid(now: now) {
+            AppLog.line("space: host render frames \(headIsDrawnPerFrame ? "drawn per frame" : "drawn straight ahead from here")")
         }
         keepHostRender(now: now, view: view)
         followDesktopSize()
