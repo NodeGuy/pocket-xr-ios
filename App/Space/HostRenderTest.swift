@@ -476,7 +476,8 @@ final class HostRenderTest: ObservableObject {
         HostRenderLink.shared.setOptions(timing)
         Probe.shared.setTiltHold(rateDegS: timing.holdTilt ? PoseTiming.tiltHoldDegS : 0)
         setFactoryGyro(timing.factoryGyro)
-        AppLog.line(HostRenderTestPlan.biasLine(Probe.shared.biasState(), when: "as the poses start"))
+        let biasAtStart = Probe.shared.biasState()
+        AppLog.line(HostRenderTestPlan.biasLine(biasAtStart.state, sinceOpen: biasAtStart.sinceOpen, when: "as the poses start"))
         tiltHoldAtStart = Probe.shared.tiltHold()
         let measured = Probe.shared.tiltReleases()
         tiltReleasesAtStart = (measured.all, measured.fusion)
@@ -1049,7 +1050,8 @@ final class HostRenderTest: ObservableObject {
             }
         }
         tiltReleasesAtStart = nil
-        AppLog.line(HostRenderTestPlan.biasLine(Probe.shared.biasState(), when: "as the test ends"))
+        let biasAtEnd = Probe.shared.biasState()
+        AppLog.line(HostRenderTestPlan.biasLine(biasAtEnd.state, sinceOpen: biasAtEnd.sinceOpen, when: "as the test ends"))
         Probe.shared.setTiltHold(rateDegS: 0)
         Probe.shared.setGyroMatrix(nil)
         factoryGyroSaid = nil

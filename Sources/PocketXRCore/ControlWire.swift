@@ -20,7 +20,8 @@ public enum ControlWire {
     public static let anchorGet = 10404, anchorSet = 10405 // Spatial Anchor
     public static let serialGet = 10025
     /// Build 29, read only: the glasses' factory calibration, a JSON of about 200 KB (FactoryCalibration). Pocket XR
-    /// for Android reads it on every One family link (0.5.65) and xreal-spatial-desk on a 1S.
+    /// for Android reads it from the Aura and the One family (0.5.65) and xreal-spatial-desk from a 1S. Sent only
+    /// while the head tracking stream reports (SettingsControl.readCalibrationIfDue).
     public static let calibrationGet = 10015
     public static let spaceModeGet = 10421 // 1 follow, 0 (left out) hover
     public static let spaceMode = 10284 // set { 1: mode }: 1 follow

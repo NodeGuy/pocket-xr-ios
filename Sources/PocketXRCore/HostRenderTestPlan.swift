@@ -327,19 +327,20 @@ public enum HostRenderTestPlan {
             + "scene 1 to 0 \(seen.sceneDrops) times (the test's own included)\(errors)"
     }
 
-    /// Build 29: the gyro's offset in the head fusion at [when] ("as the poses start"), for the log: whether two still
-    /// seconds have measured it in this run, or it runs from the one saved last time, or is not known at all, and its
-    /// value in degrees a second (the fusion's axes: x right, y up, z back).
-    public static func biasLine(_ b: HeadFusion.BiasState, when: String) -> String {
-        let d: SIMD3<Double> = b.radS * 180 / .pi
+    /// Build 29: the gyro's offset in the head fusion at [when] ("as the poses start"), for the log: whether still
+    /// seconds have measured it ([sinceOpen] of its still spells since the sensor stream last opened, so since the
+    /// glasses were last plugged in: the fusion outlives a re-plug), or it runs from the one saved last time, or is
+    /// not known at all; and its value in degrees a second (the fusion's axes: x right, y up, z back).
+    public static func biasLine(_ b: HeadFusion.BiasState, sinceOpen: Int, when: String) -> String {
+        let d: SIMD3<Double> = b.radS * (180 / Double.pi)
         let value: String = String(format: "x %+.3f, y %+.3f, z %+.3f deg/s", d.x, d.y, d.z)
         let head: String = "host render test: the gyro's offset \(when): "
         if b.ready {
-            let at: String = b.readyAtS.map { String(format: "first measured %.1f s after the sensor stream's first sample", $0) } ?? "measured"
-            return head + "\(value); \(at), \(b.rests) still spell\(b.rests == 1 ? "" : "s") of two seconds so far"
+            return head + "\(value); measured in \(b.rests) still spell\(b.rests == 1 ? "" : "s") of two seconds, "
+                + "\(sinceOpen) of them since the sensor stream last opened"
         }
         if b.seeded {
-            return head + "\(value), the one saved last time; not measured in this run yet (no two still seconds so far)"
+            return head + "\(value), the one saved last time; not measured yet (no two still seconds so far)"
         }
         return head + "not known (no two still seconds so far, and none saved): the gyro runs as it reads, so a tilt held in a turn drifts by its whole offset"
     }

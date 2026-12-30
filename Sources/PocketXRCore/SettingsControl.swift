@@ -71,6 +71,11 @@ public final class SettingsControl: @unchecked Sendable {
     private let jobsLock = NSLock()
     private let calibrationLock = NSLock()
     private var calibration: FactoryCalibration?
+    /// The calibration reads sent in this run of the app (the settings thread only), and the most there may be.
+    private var calibrationTriesUsed = 0
+    static let calibrationTriesMax = 2
+    /// The link has to have been open this long before the read, so what a new link sets up goes first.
+    static let calibrationAfterS = 3.0
     private var jobs = [Job]()
     private var link: ControlLink?
     private var stopped = false
@@ -109,6 +114,9 @@ public final class SettingsControl: @unchecked Sendable {
 
     /// The app's "3D side by side" setting.
     public var want3D: @Sendable () -> Bool = { true }
+    /// Build 29: the head tracking stream of the glasses plugged in now is sending its reports. The factory
+    /// calibration is read only while it is (readCalibrationIfDue); never, unless the app says so.
+    public var trackingReporting: @Sendable () -> Bool = { false }
     /// The app's "Steady mode in 6DoF" setting. Used only on glasses that can ([Glasses.sixDofCapable]).
     public var steadySixDof: @Sendable () -> Bool = { true }
 
@@ -335,6 +343,8 @@ public final class SettingsControl: @unchecked Sendable {
                 }
             }
             guard let job = nextJob() else {
+                // Build 29: the factory calibration, read once nothing else waits and never during the test.
+                if !isTestLive { readCalibrationIfDue() }
                 // Nothing kept up by itself while the host render test is live (no 3D ask, no follow, no Ultrawide).
                 if !isTestLive, Date().timeIntervalSince(lastFollowCheck) >= Self.followCheckS {
                     if steadyWanted {
@@ -393,7 +403,6 @@ public final class SettingsControl: @unchecked Sendable {
             // the glasses' own Follow or Anchor mode is not yet known; logged so a tester's report can tell.
             let mode: ControlWire.Answer? = l.get(ControlWire.spaceModeGet)
             plog("settings: the One's space mode (10421, read only): \(mode.map { "result \($0.result), value \($0.flag)" } ?? "no answer")")
-            readCalibration(l)
         }
         sceneSent = false
         sceneOffCountedOnLink = false
@@ -474,27 +483,42 @@ public final class SettingsControl: @unchecked Sendable {
         state.sizeMax = ControlWire.believableSize(r.value2)
     }
 
-    /// Build 29, read only: the glasses' factory calibration (10015), asked for on a new link until one has been read
-    /// in this run of the app, logged (FactoryCalibration.lines) and kept (factoryCalibration). Nothing is set and
-    /// nothing in the tracking changes by it here. The One family only: Android reads it there on every link, and
-    /// xreal-spatial-desk on a 1S. Glasses swapped for another pair in one run of the app keep the first pair's.
-    private func readCalibration(_ l: ControlLink) {
+    /// Build 29, read only: the glasses' factory calibration (10015), asked for once in a run of the app (twice at
+    /// most, if the first gives none), logged (FactoryCalibration.lines) and kept (factoryCalibration). Nothing is set
+    /// and nothing in the tracking changes by it here.
+    ///
+    /// When: from the settings thread's idle turn, so after everything a new link sets up, never while the host render
+    /// test is live, with the link open calibrationAfterS, and only while the head tracking stream is sending
+    /// (trackingReporting). Android 1.6.40 (an Aura): the 225 KB read sent 20 ms after the tracking stream connected,
+    /// before its first report, left that stream silent until a re-plug; Android has waited for the first report
+    /// since. The One family only (as the axes say: an Aura taken for a One would get it too, which Android sends an
+    /// Aura as well). A second pair plugged in during one run of the app keeps the first pair's.
+    private func readCalibrationIfDue() {
+        guard glasses.family == .one, calibrationTriesUsed < Self.calibrationTriesMax, let l = link, !l.closed,
+              Date().timeIntervalSince(linkOpenedAt) >= Self.calibrationAfterS else { return }
         calibrationLock.lock()
         let have = calibration != nil
         calibrationLock.unlock()
-        guard !have else { return }
+        guard !have, trackingReporting() else { return }
+        calibrationTriesUsed += 1
         let began = Date()
         guard let a = l.get(ControlWire.calibrationGet, wait: 6) else {
-            plog("settings: factory calibration (10015, read only): no answer")
+            plog("settings: factory calibration (10015, read only), try \(calibrationTriesUsed) of \(Self.calibrationTriesMax): no answer")
             return
         }
         let took: String = String(format: "%.2f s", Date().timeIntervalSince(began))
+        let bytes: Int = a.text?.utf8.count ?? 0
         guard a.result == 0, let cal = FactoryCalibration.parse(text: a.text) else {
-            plog("settings: factory calibration (10015, read only): result \(a.result), \(a.text?.utf8.count ?? 0) bytes in \(took), not a calibration")
+            let shape: String = a.text.map { $0.hasPrefix("{") ? "starts as a JSON object but does not parse" : "not a JSON object" } ?? "no text"
+            plog("settings: factory calibration (10015, read only), try \(calibrationTriesUsed) of \(Self.calibrationTriesMax): result \(a.result), \(bytes) bytes in \(took), \(shape)")
             return
         }
-        plog("settings: factory calibration (10015, read only): read in \(took)")
+        plog("settings: factory calibration (10015, read only): \(bytes) bytes read in \(took)")
         for line in cal.lines { plog("settings: factory calibration: \(line)") }
+        guard cal.hasParts else {
+            plog("settings: factory calibration: neither a gyro matrix nor a display orientation in it; not kept")
+            return
+        }
         calibrationLock.lock()
         calibration = cal
         calibrationLock.unlock()

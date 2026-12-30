@@ -38,6 +38,8 @@ final class GlassesControl {
         // PC VR's two eyes want 3D, and so does the Space since per-window depth (18 Dec 2026, Mike: Full SBS);
         // Desktop and Steady mode draw one flat picture and stay in 2D.
         c.want3D = { PcVrSession.wants3D || SpaceStereo.wanted }
+        // Build 29: the factory calibration is read only while the head tracking stream reports (Android 1.6.40).
+        c.trackingReporting = { Probe.shared.streamReporting }
         control = c
         self.one = one
         c.start()

@@ -564,6 +564,7 @@ final class Build29Tests: XCTestCase {
         XCTAssertEqual(c.targetType, "IMU")
         XCTAssertEqual(c.displayLeft?[0] ?? 0, 0.1, accuracy: 1e-6)
         XCTAssertEqual(c.displayRight?[3] ?? 0, 0.99498744, accuracy: 1e-6)
+        XCTAssertTrue(c.hasParts)
         let all = c.lines.joined(separator: "\n")
         XCTAssertFalse(all.contains("ABC123"), "the serial is left out")
         XCTAssertTrue(all.contains("version 7, 2026-01-02; top level: FSN, IMU, display, glasses_version, last_modified_time"), all)
@@ -588,6 +589,7 @@ final class Build29Tests: XCTestCase {
         // An object without the parts: taken, with nothing in it.
         let bare = FactoryCalibration.parse(text: "{\"IMU\":{\"device_1\":{\"imu_intrinsics\":{\"gyro_calib_mat\":[1,0,0]}}},\"display\":{\"target_q_left_display\":[0,0,0,0]}}")
         XCTAssertNotNil(bare)
+        XCTAssertEqual(bare?.hasParts, false, "logged, but not kept")
         XCTAssertNil(bare?.gyroMatrix, "three numbers are not a matrix")
         XCTAssertNil(bare?.displayLeft, "a zero quaternion is not a turn")
         XCTAssertTrue(bare?.lines.contains { $0.hasPrefix("no gyro matrix") } ?? false)
@@ -625,14 +627,14 @@ final class Build29Tests: XCTestCase {
 
     func testASavedOffsetStartsTheGyroUntilItIsMeasured() {
         let f = HeadFusion(axes: .one)
-        XCTAssertEqual(f.biasState, HeadFusion.BiasState(ready: false, seeded: false, readyAtS: nil, radS: SIMD3(0, 0, 0), rests: 0))
+        XCTAssertEqual(f.biasState, HeadFusion.BiasState(ready: false, seeded: false, radS: SIMD3(0, 0, 0), rests: 0))
         // More than the still check itself would take (3 deg/s on a One), or not a number: not taken.
         XCTAssertFalse(f.seedBias(SIMD3(0.06, 0, 0)))
         XCTAssertFalse(f.seedBias(SIMD3(0, .nan, 0)))
         XCTAssertFalse(f.biasState.seeded)
         let saved = SIMD3<Double>(0.01, -0.02, 0.005)
         XCTAssertTrue(f.seedBias(saved))
-        XCTAssertEqual(f.biasState, HeadFusion.BiasState(ready: false, seeded: true, readyAtS: nil, radS: saved, rests: 0))
+        XCTAssertEqual(f.biasState, HeadFusion.BiasState(ready: false, seeded: true, radS: saved, rests: 0))
         // Still for 2.5 s with another offset on the raw gyro: the first two still seconds replace the saved one whole.
         var t: UInt64 = 1_000_000
         for _ in 0..<2500 {
@@ -647,7 +649,6 @@ final class Build29Tests: XCTestCase {
         XCTAssertEqual(b.radS.x, 0.02, accuracy: 1e-9)
         XCTAssertEqual(b.radS.y, -0.01, accuracy: 1e-9)
         XCTAssertEqual(b.radS.z, 0.01, accuracy: 1e-9)
-        XCTAssertEqual(b.readyAtS ?? -1, 2.0, accuracy: 0.01)
         XCTAssertTrue(f.biasReady)
         XCTAssertFalse(f.seedBias(saved), "not once it has been measured")
         XCTAssertEqual(f.biasState.radS.x, 0.02, accuracy: 1e-9)
@@ -686,14 +687,16 @@ final class Build29Tests: XCTestCase {
     }
 
     func testTheOffsetsLineSaysWhereItCameFrom() {
-        let measured = HeadFusion.BiasState(ready: true, seeded: false, readyAtS: 12.34, radS: SIMD3(0.01, 0, -0.01), rests: 1)
-        let m = HostRenderTestPlan.biasLine(measured, when: "as the poses start")
-        XCTAssertTrue(m.hasPrefix("host render test: the gyro's offset as the poses start: x +0.573, y +0.000, z -0.573 deg/s; first measured 12.3 s"), m)
-        XCTAssertTrue(m.hasSuffix("1 still spell of two seconds so far"), m)
-        let seeded = HeadFusion.BiasState(ready: false, seeded: true, readyAtS: nil, radS: SIMD3(0.01, 0, -0.01), rests: 0)
-        XCTAssertTrue(HostRenderTestPlan.biasLine(seeded, when: "as the test ends").contains("z -0.573 deg/s, the one saved last time; not measured in this run yet"))
-        let none = HeadFusion.BiasState(ready: false, seeded: false, readyAtS: nil, radS: SIMD3(0, 0, 0), rests: 0)
-        XCTAssertTrue(HostRenderTestPlan.biasLine(none, when: "as the test ends").contains("as the test ends: not known"))
+        let measured = HeadFusion.BiasState(ready: true, seeded: false, radS: SIMD3(0.01, 0, -0.01), rests: 3)
+        let m = HostRenderTestPlan.biasLine(measured, sinceOpen: 1, when: "as the poses start")
+        XCTAssertEqual(m, "host render test: the gyro's offset as the poses start: x +0.573, y +0.000, z -0.573 deg/s; "
+                       + "measured in 3 still spells of two seconds, 1 of them since the sensor stream last opened")
+        let once = HeadFusion.BiasState(ready: true, seeded: false, radS: SIMD3(0, 0, 0), rests: 1)
+        XCTAssertTrue(HostRenderTestPlan.biasLine(once, sinceOpen: 0, when: "now").contains("measured in 1 still spell of two seconds, 0 of them since"))
+        let seeded = HeadFusion.BiasState(ready: false, seeded: true, radS: SIMD3(0.01, 0, -0.01), rests: 0)
+        XCTAssertTrue(HostRenderTestPlan.biasLine(seeded, sinceOpen: 0, when: "as the test ends").contains("z -0.573 deg/s, the one saved last time; not measured yet"))
+        let none = HeadFusion.BiasState(ready: false, seeded: false, radS: SIMD3(0, 0, 0), rests: 0)
+        XCTAssertTrue(HostRenderTestPlan.biasLine(none, sinceOpen: 0, when: "as the test ends").contains("as the test ends: not known"))
     }
 
     func testTheOptionSaysSoAndIsOffUnlessAsked() {

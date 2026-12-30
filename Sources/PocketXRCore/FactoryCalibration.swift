@@ -1,9 +1,10 @@
 import Foundation
 
 /// Build 29: the glasses' own factory calibration, the JSON they answer control request 10015 with (about 200 KB:
-/// the IMU's and the displays' calibration, the cameras'). Pocket XR for Android reads it on every One family link
-/// (0.5.65, FactoryCalibration.kt) and xreal-spatial-desk on a 1S (xreal.py, calibration); the keys named here are
-/// the ones those two read.
+/// the IMU's and the displays' calibration, the cameras'). Pocket XR for Android reads it from the Aura and the One
+/// family (0.5.65, FactoryCalibration.kt; since 1.6.40 only once the head tracking stream reports, and not again
+/// while a copy is saved) and xreal-spatial-desk from a 1S (xreal.py, calibration); the keys named here are the
+/// ones those two read.
 ///
 /// What is taken from it:
 /// - [gyroMatrix]: `IMU.device_1.imu_intrinsics.gyro_calib_mat`, 3x3 row-major, which Android applies to the raw
@@ -20,6 +21,9 @@ public struct FactoryCalibration: Equatable, Sendable {
     public var displayRight: [Double]?
     public var targetType: String?
     public var lines: [String]
+
+    /// Whether it has anything this app can use: a gyro matrix or a display's orientation.
+    public var hasParts: Bool { gyroMatrix != nil || displayLeft != nil || displayRight != nil }
 
     /// The longest a log line of [lines] is, characters.
     static let lineLength = 900
@@ -59,8 +63,10 @@ public struct FactoryCalibration: Equatable, Sendable {
         if let l = left { lines.append("left display in the IMU's frame (\(relative)): " + turnLine(l)) }
         if let r = right { lines.append("right display in the IMU's frame (\(relative)): " + turnLine(r)) }
         if let l = left, let r = right {
-            let dot: Double = abs(l[0] * r[0] + l[1] * r[1] + l[2] * r[2] + l[3] * r[3])
-            lines.append(String(format: "the two displays are %.2f deg apart", 2 * acos(min(1, dot)) * 180 / .pi))
+            var dot: Double = 0
+            for i in 0..<4 { dot += l[i] * r[i] }
+            let apart: Double = 2 * acos(min(1, abs(dot))) * 180 / .pi
+            lines.append(String(format: "the two displays are %.2f deg apart", apart))
         }
         if left == nil && right == nil { lines.append("no display orientation (display.target_q_left_display, target_q_right_display)") }
         return FactoryCalibration(gyroMatrix: matrix.flatMap { $0.count == 9 ? $0 : nil }, displayLeft: left, displayRight: right,
@@ -87,7 +93,9 @@ public struct FactoryCalibration: Equatable, Sendable {
     /// Four numbers as a unit quaternion (x, y, z, w), nil unless they are four of a length near 1.
     static func unit(_ q: [Double]?) -> [Double]? {
         guard let q, q.count == 4 else { return nil }
-        let n: Double = (q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]).squareRoot()
+        var sum: Double = 0
+        for v in q { sum += v * v }
+        let n: Double = sum.squareRoot()
         guard n > 0.5, n < 1.5 else { return nil }
         return q.map { $0 / n }
     }
@@ -97,10 +105,11 @@ public struct FactoryCalibration: Equatable, Sendable {
     static func matrixLine(_ m: [Double]) -> String {
         func row(_ i: Int) -> String { String(format: "[%.5f %.5f %.5f]", m[i], m[i + 1], m[i + 2]) }
         let rows: String = row(0) + " " + row(3) + " " + row(6)
-        let scale: String = String(format: "scale x %+.2f %%, y %+.2f %%, z %+.2f %%", (m[0] - 1) * 100, (m[4] - 1) * 100, (m[8] - 1) * 100)
-        func deg(_ v: Double) -> Double { v * 180 / .pi }
+        func percent(_ i: Int) -> Double { (m[i] - 1) * 100 }
+        let scale: String = String(format: "scale x %+.2f %%, y %+.2f %%, z %+.2f %%", percent(0), percent(4), percent(8))
+        func deg(_ i: Int) -> Double { m[i] * 180 / Double.pi }
         let cross: String = String(format: "x reads %+.2f deg of y and %+.2f of z, y reads %+.2f of x and %+.2f of z, z reads %+.2f of x and %+.2f of y",
-                                   deg(m[1]), deg(m[2]), deg(m[3]), deg(m[5]), deg(m[6]), deg(m[7]))
+                                   deg(1), deg(2), deg(3), deg(5), deg(6), deg(7))
         let usable: String = HeadFusion.usableGyroMatrix(m) ? "usable (every term within 0.05 of the identity)" : "NOT usable (a term is more than 0.05 from the identity)"
         return "gyro matrix (raw axes, row-major) \(rows): \(scale); \(cross); \(usable)"
     }
@@ -109,12 +118,18 @@ public struct FactoryCalibration: Equatable, Sendable {
     /// frame's axes (the rotation vector), degrees. Read the other way round (JPL for Hamilton) the three change sign.
     static func turnLine(_ q: [Double]) -> String {
         let s: Double = q[3] < 0 ? -1 : 1
-        let v = SIMD3<Double>(q[0], q[1], q[2]) * s
-        let sinHalf: Double = (v * v).sum().squareRoot()
-        let angle: Double = 2 * atan2(sinHalf, abs(q[3]))
-        let vector: SIMD3<Double> = sinHalf > 1e-9 ? v / sinHalf * angle * 180 / .pi : SIMD3(0, 0, 0)
+        let x: Double = q[0] * s
+        let y: Double = q[1] * s
+        let z: Double = q[2] * s
+        let sinHalf: Double = (x * x + y * y + z * z).squareRoot()
+        let angleDeg: Double = 2 * atan2(sinHalf, abs(q[3])) * 180 / Double.pi
+        // The rotation vector: the axis times the angle. No turn, no axis.
+        let k: Double = sinHalf > 1e-9 ? angleDeg / sinHalf : 0
+        let ax: Double = x * k
+        let ay: Double = y * k
+        let az: Double = z * k
         return String(format: "x %.5f y %.5f z %.5f w %.5f, a turn of %.2f deg: %+.2f about x, %+.2f about y, %+.2f about z",
-                      q[0], q[1], q[2], q[3], angle * 180 / .pi, vector.x, vector.y, vector.z)
+                      q[0], q[1], q[2], q[3], angleDeg, ax, ay, az)
     }
 
     /// [d]'s values as "key = value", keys in order: numbers and short lists of numbers written out, text cut short,

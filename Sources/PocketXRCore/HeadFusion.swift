@@ -14,7 +14,7 @@ public struct HeadSample: Equatable, Sendable {
     /// The glasses' own stamp for the sample, ns on their IMU clock (host render sends its poses on it); 0 if unknown.
     public var deviceNs: UInt64
     /// The gyro bias the fusion has learnt and takes out of [rate], in the same head axes, rad/s (the host render test's
-    /// pose timing can send it); zero until learnt.
+    /// pose timing can send it); zero until learnt, or the one saved last time (seedBias, build 29).
     public var bias: SIMD3<Double>
 
     public init(orientation: Quat, rate: SIMD3<Double>, hostTime: Double, recentres: Int, deviceNs: UInt64 = 0,
@@ -92,10 +92,8 @@ public final class HeadFusion: @unchecked Sendable {
     private var biasSq = SIMD3<Double>(0, 0, 0)
     private var biasN = 0
     private var restRunMeans = [SIMD3<Double>]()
-    // Build 29: the offset was started from a saved one (seedBias) and has not been measured in this run yet; and
-    // when it first was, seconds after the first sample.
+    // Build 29: the offset was started from a saved one (seedBias) and has not been measured by this fusion yet.
     private var biasSeeded = false
-    private var biasReadyAtS: Double?
     // Build 29: the factory's gyro matrix (setGyroMatrix), 3x3 row-major on the raw gyro, nil for none.
     private var gyroMatrix: [Double]?
     private var gMag: Double?
@@ -202,12 +200,10 @@ public final class HeadFusion: @unchecked Sendable {
 
     /// Build 29: the gyro's offset as the fusion has it now.
     public struct BiasState: Equatable, Sendable {
-        /// Two still seconds have measured it in this run.
+        /// Two still seconds have measured it, at some time in this fusion's life (it outlives a re-plug).
         public var ready: Bool
-        /// It was started from a saved one (seedBias) and not measured in this run yet.
+        /// It was started from a saved one (seedBias) and not measured by this fusion yet.
         public var seeded: Bool
-        /// When it was first measured, seconds after the first sample; nil until then.
-        public var readyAtS: Double?
         /// The offset taken off the gyro, rad/s, in the fusion's axes (x right, y up, z back); zero until known.
         public var radS: SIMD3<Double>
         /// The still spells (two seconds each) that have gone into it.
@@ -216,7 +212,7 @@ public final class HeadFusion: @unchecked Sendable {
 
     public var biasState: BiasState {
         lock.lock(); defer { lock.unlock() }
-        return BiasState(ready: biasReady, seeded: biasSeeded, readyAtS: biasReadyAtS, radS: bias, rests: restBlocks)
+        return BiasState(ready: biasReady, seeded: biasSeeded, radS: bias, rests: restBlocks)
     }
 
     /// Build 29: starts the gyro's offset from [b] (rad/s, the fusion's axes: what biasState gave in an earlier run of
@@ -262,7 +258,10 @@ public final class HeadFusion: @unchecked Sendable {
 
     /// The 3x3 row-major [m] times [v].
     static func times(_ m: [Double], _ v: SIMD3<Double>) -> SIMD3<Double> {
-        SIMD3(m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z, m[6] * v.x + m[7] * v.y + m[8] * v.z)
+        let x: Double = m[0] * v.x + m[1] * v.y + m[2] * v.z
+        let y: Double = m[3] * v.x + m[4] * v.y + m[5] * v.z
+        let z: Double = m[6] * v.x + m[7] * v.y + m[8] * v.z
+        return SIMD3(x, y, z)
     }
 
     /// The holds measured so far (all of them counted, the last tiltReleasesKept kept).
@@ -527,7 +526,6 @@ public final class HeadFusion: @unchecked Sendable {
         biasSeeded = false
         if !biasReady {
             biasReady = true
-            biasReadyAtS = Double(Int64(bitPattern: ts &- firstTs)) / 1e9
             if Double(ts &- firstTs) / 1e9 < Self.firstRecentreS { wantRecentre = true }
         }
     }
