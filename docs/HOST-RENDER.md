@@ -132,10 +132,18 @@ move, though each drop adds a few to `not_shown` and `addr_mismatch`):
 The glasses log no reason before `scene_mode changed from: 1 to 0`. Cause not known. A drop and re-entry at the same
 rate takes about 40 ms; with a rate change about 300 ms.
 
-**Build 23 (not yet run):** scene mode 1 is not sent ("Glasses display rate: Their own"), so the glasses should hold
-their own rate through drops: 120 Hz in Anchor, 60 Hz otherwise. Scene mode 0 still goes out at the end (if the
-control link is still the one the run started on). The run is
-3 minutes, to count drops at one rate.
+**Build 23 (run once, Anchor, 3 minutes):** scene mode 1 is not sent ("Glasses display rate: Their own"); scene
+mode 0 still goes out at the end (if the control link is still the one the run started on). Measured:
+
+- The poses alone started host render, at 120 Hz, and it held for 169 s with no drop and none of the glasses'
+  counters moving. No jitter and no flashing in that time (by eye).
+- Two drops followed, 8 s apart, the first while the head turned at 123 deg/s. Both times the glasses came back at
+  120 Hz within about 50 ms. So scene mode 1 is not needed to enter, to hold, or to come back, and without it the rate
+  is kept through a drop.
+- Flashing was seen again in those last 10 s, at 120 Hz (every status line reads `fps:59_120`). So 90 Hz is not the
+  whole cause of the flashing: it has followed the first drop and re-entry in every run where it started part-way.
+- New, cause not known: on quick head turns the whole scene turned by about 5 degrees one way or the other. Nothing
+  in the glasses' log goes with it.
 
 **Also learnt:**
 
