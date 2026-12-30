@@ -120,9 +120,10 @@ setting's key is kept, so the choice carries over). The test stays, for diagnost
   again. Build 37 on the 1S: Follow chosen at 56.7 s, read at 58.8 s, host render off cleanly at 59.4 s (one flash
   from the glasses in between); Anchor on at 99.0 s, host render on again at 103.1 s at 120 Hz. With Anchor on, one
   drop in about 2.5 minutes remains (build 36, at 49.5 s; the same sequence, so the glasses' own doing there too).
-- PC VR crashed twice when tapped in build 35 (not investigated; left for now). Normal mode's head tracking (the switch off, or host render
-  not running) still has the hard pull (the tilt), no levelling on a recentre, and the One's field of view for a 1S
-  (4 % out); the tilt hold and gentle pull are on only while host render's poses go.
+- PC VR crashed twice when tapped in build 35 (not investigated; left for now). Normal mode's head tracking still uses the One's field of view
+  for a 1S (4 % out). Since build 38 the tilt hold and gentle pull are on in every mode (normal mode, Steady, PC VR
+  and host render all draw from the one fusion), as the gyro's offset from real stillness (build 33) already was; the
+  host render test's Tilt pickers can still turn them off for its run, and its end puts them back on.
 - Anchor is set by hand, in the live mode too (it is only read). (The test can no longer ask for Frame Rate Boost; it
   only sets it off if a run of builds 27 to 30 left it on.)
 

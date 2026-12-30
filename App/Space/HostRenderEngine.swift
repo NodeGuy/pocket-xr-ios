@@ -117,7 +117,7 @@ final class HostRenderEngine {
     // MARK: The poses
 
     /// Starts the head's pose stream with the options in force, and the head tracking's tilt hold and gentle pull as
-    /// they ask (only while the poses go: normal mode's tracking is left as it is).
+    /// they ask (both on in every mode since build 38; the test's pickers may turn them off for its run).
     func startPoses() {
         HostRenderLink.shared.setOptions(options)
         Probe.shared.setTiltHold(rateDegS: options.holdTilt ? PoseTiming.tiltHoldDegS : 0)
@@ -152,12 +152,12 @@ final class HostRenderEngine {
         GlassesControl.shared.setTestRecordShown(false)
     }
 
-    /// The pose stream stopped and put back as it always was, and the head tracking's tilt as it always was.
+    /// The pose stream stopped and put back as it always was, and the head tracking's tilt as every mode has it
+    /// (build 38: held in a quick turn and levelled gently, as while host render runs).
     func stopPoses() {
         HostRenderLink.shared.stop()
         HostRenderLink.shared.setOptions(.baseline)
-        Probe.shared.setTiltHold(rateDegS: 0)
-        Probe.shared.setGentlePull(false)
+        Probe.shared.restoreNormalTilt()
         streaming = false
     }
 

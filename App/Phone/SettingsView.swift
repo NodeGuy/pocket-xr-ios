@@ -231,15 +231,15 @@ struct SettingsView: View {
             // Build 26: the tilt follows the gyro alone while the head turns fast, or the accelerometer at any speed
             // as before. May be changed during a run.
             Picker(L("Tilt in a quick turn"), selection: Binding(get: { t.holdTilt }, set: { v in edit { $0.holdTilt = v } })) {
-                Text(L("Gyro alone (new)")).tag(true)
-                Text(L("Accelerometer too (as before)")).tag(false)
+                Text(L("Gyro alone")).tag(true)
+                Text(L("Accelerometer too (old)")).tag(false)
             }
             .pickerStyle(.segmented)
             // Build 30: how hard the tilt follows the accelerometer: gently, as Android does, or hard at any speed as
             // this port always did. May be changed during a run.
             Picker(L("Tilt levelling"), selection: Binding(get: { t.gentleTilt }, set: { v in edit { $0.gentleTilt = v } })) {
-                Text(L("Gentle (new)")).tag(true)
-                Text(L("Hard (as before)")).tag(false)
+                Text(L("Gentle")).tag(true)
+                Text(L("Hard (old)")).tag(false)
             }
             .pickerStyle(.segmented)
             // Build 29: the factory's gyro matrix (read from the glasses with 10015) on the raw gyro, as Android

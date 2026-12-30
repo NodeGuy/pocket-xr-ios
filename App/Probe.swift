@@ -89,7 +89,28 @@ final class Probe: @unchecked Sendable {
     private var started = false
     private var axes: HeadFusion.Axes = GlassesChoice.axes
     private var mountDeg = GlassesChoice.mountPitchDeg(GlassesChoice.model)
-    private var fusion = HeadFusion(axes: GlassesChoice.axes, mountPitchDeg: GlassesChoice.mountPitchDeg(GlassesChoice.model))
+    private var fusion = Probe.makeFusion(axes: GlassesChoice.axes, mountPitchDeg: GlassesChoice.mountPitchDeg(GlassesChoice.model))
+
+    /// Build 38: the head tracking's tilt in every mode, not only while host render's poses go: held through a quick
+    /// turn (HeadFusion.setTiltHold at PoseTiming.tiltHoldDegS) and levelled gently once the gyro's offset is known
+    /// (HeadFusion.setGentlePull, as Android since 0.5.11). Builds 24 to 30 found the hard pull at any speed tilts the
+    /// picture after a quick turn; normal mode, Steady and PC VR draw from this same fusion. The host render test may
+    /// set them otherwise for a run (its Tilt pickers); its end puts these back (restoreNormalTilt).
+    static let normalTiltHoldDegS = PoseTiming.tiltHoldDegS
+    static let normalGentlePull = true
+
+    private static func makeFusion(axes: HeadFusion.Axes, mountPitchDeg: Double) -> HeadFusion {
+        let f = HeadFusion(axes: axes, mountPitchDeg: mountPitchDeg)
+        f.setTiltHold(rateDegS: normalTiltHoldDegS)
+        f.setGentlePull(normalGentlePull)
+        return f
+    }
+
+    /// The tilt hold and gentle pull back to every mode's own (build 38), after the host render test set them.
+    func restoreNormalTilt() {
+        setTiltHold(rateDegS: Self.normalTiltHoldDegS)
+        setGentlePull(Self.normalGentlePull)
+    }
     /// The drawing pose: prediction to the frame's light, draw smoothing, the Still lock, Smooth Follow (the same
     /// chain as on the Mac and Steam Deck, PocketXRCore's HeadPose).
     private lazy var pose = Probe.makePose(fusion)
@@ -127,7 +148,7 @@ final class Probe: @unchecked Sendable {
         f.setGentlePull(on)
     }
 
-    private var gentlePull = false
+    private var gentlePull = Probe.normalGentlePull
 
     /// The fusion's steps that followed the accelerometer and those at a gentle pull (HeadFusion.pullSteps), and
     /// which fusion.
@@ -167,7 +188,7 @@ final class Probe: @unchecked Sendable {
         return (t.all, t.kept, ObjectIdentifier(f))
     }
 
-    private var tiltHoldDegS = 0.0
+    private var tiltHoldDegS = Probe.normalTiltHoldDegS
 
     /// Build 29, the host render test: the factory's gyro matrix for the fusion (HeadFusion.setGyroMatrix), nil for
     /// none, kept for a fusion made later. True if [m] is in use after the call.
