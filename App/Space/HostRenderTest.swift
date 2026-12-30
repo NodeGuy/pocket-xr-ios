@@ -106,6 +106,8 @@ final class HostRenderTest: ObservableObject {
     private var turnRecentres = -1
     /// The fusion's tilt hold counts when the poses began (build 26), for the run's own share at the end.
     private var tiltHoldAtStart: (held: Int, steps: Int, fusion: ObjectIdentifier)?
+    /// Build 28: the tilt holds measured before the run's poses began (Probe.tiltReleases).
+    private var tiltReleasesAtStart: (all: Int, fusion: ObjectIdentifier)?
     private var networkSaid = false
     /// The 90 Hz re-entry is under way: its own scene 1 to 0 is not the glasses leaving host render.
     private var reentering = false
@@ -457,6 +459,8 @@ final class HostRenderTest: ObservableObject {
         HostRenderLink.shared.setOptions(timing)
         Probe.shared.setTiltHold(rateDegS: timing.holdTilt ? PoseTiming.tiltHoldDegS : 0)
         tiltHoldAtStart = Probe.shared.tiltHold()
+        let measured = Probe.shared.tiltReleases()
+        tiltReleasesAtStart = (measured.all, measured.fusion)
         streaming = true
         HostRenderLink.shared.start()
         _ = HostRenderLink.shared.takeStats()
@@ -1018,6 +1022,14 @@ final class HostRenderTest: ObservableObject {
             }
         }
         tiltHoldAtStart = nil
+        if let began = tiltReleasesAtStart {
+            let now = Probe.shared.tiltReleases()
+            if now.fusion == began.fusion, now.all >= began.all {
+                let mine = Array(now.kept.dropFirst(min(began.all, now.kept.count)))
+                AppLog.line(HostRenderTestPlan.tiltReleasesLine(mine, all: now.all - began.all))
+            }
+        }
+        tiltReleasesAtStart = nil
         Probe.shared.setTiltHold(rateDegS: 0)
         let streamed = streaming
         streaming = false

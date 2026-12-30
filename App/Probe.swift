@@ -136,6 +136,15 @@ final class Probe: @unchecked Sendable {
         return (t.held, t.steps, ObjectIdentifier(f))
     }
 
+    /// Build 28: the tilt holds measured so far (HeadFusion.tiltReleases), and which fusion they are.
+    func tiltReleases() -> (all: Int, kept: [HeadFusion.TiltRelease], fusion: ObjectIdentifier) {
+        lock.lock()
+        let f = fusion
+        lock.unlock()
+        let t = f.tiltReleases
+        return (t.all, t.kept, ObjectIdentifier(f))
+    }
+
     private var tiltHoldDegS = 0.0
 
     /// The last recentre's tilt (Android 1.6.41): the wallpaper is drawn with it taken back off, so it stays level.

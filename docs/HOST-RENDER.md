@@ -259,6 +259,21 @@ pair of glasses, and if the set changes the display's mode or re-plugs it, the r
 new mode) rather than going on to host render.
 The tilt and the drops are there from Follow and at 90 Hz too, so the glasses' Anchor is not known to be their cause.
 
+**The tilt after a quick turn, seen against the room (2026-12-30):** held still after one, a window's top edge was
+not parallel with a real horizontal line, and then levelled itself slowly and smoothly. So some of that tilt is not the
+head's own roll: it is the tracking's tilt left off by the turn and then pulled back by the accelerometer, which goes
+at about a second's pace (`HeadFusion.kp`, 1 per second). With the tilt held in a turn (the default since build 26) the
+tilt is the gyro's alone through the turn and 300 ms after, so whatever the gyro gets wrong in it (an axis not square
+in the frame reads part of a turn as a roll; no calibration of the sensor is applied) is there in full when the hold
+ends. How much is not yet measured: the roll the log gave across turns is the tracking's own, which cannot see its own
+error.
+
+**Build 28 (not yet run): that error measured.** As each tilt hold ends, the tracking reads how far its up is from the
+accelerometer's (the mean of the first 50 steps the accelerometer is trusted in, within 500 ms), with the hold's
+length, the fastest turn and the gyro's sum over it; the test lists them as it ends. An error that grows with the yaw
+turned, and changes sign with the turn's direction, is an axis not square, and can be taken out with one number per
+axis. Nothing new is sent to the glasses.
+
 **Also learnt:**
 
 - The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,

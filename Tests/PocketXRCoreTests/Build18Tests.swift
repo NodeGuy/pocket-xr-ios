@@ -456,3 +456,64 @@ final class Build27Tests: XCTestCase {
         XCTAssertTrue(o.description.contains("Frame Rate Boost asked for"))
     }
 }
+
+/// Build 28: what the gyro alone left the tilt off by over a tilt hold, measured as the hold ends.
+final class Build28Tests: XCTestCase {
+    /// A level One at rest for 1 s, then a turn about its up axis at 200 deg/s for [turnS] whose gyro also reads
+    /// [cross] of that rate about its z (a sensor not square in the frame), then rest for 1 s. Gravity never moves.
+    private func releases(hold: Double, cross: Double, turnS: Double = 0.3) -> (all: Int, kept: [HeadFusion.TiltRelease]) {
+        let f = HeadFusion(axes: .one)
+        f.setTiltHold(rateDegS: hold)
+        var t: UInt64 = 1_000_000
+        func feed(_ seconds: Double, gyroY: Double) {
+            for _ in 0..<Int((seconds * 1000).rounded()) {
+                f.report(ImuSample(timestampNs: t, gyro: SIMD3(0, gyroY, cross * gyroY), accel: SIMD3(0, -9.8, 0)), arrived: Double(t) / 1e9)
+                t += 1_000_000
+            }
+        }
+        feed(1, gyroY: 0)
+        feed(turnS, gyroY: 200 * .pi / 180)
+        feed(1, gyroY: 0)
+        return f.tiltReleases
+    }
+
+    func testAHoldsEndIsMeasuredAgainstTheAccelerometer() throws {
+        let r = releases(hold: PoseTiming.tiltHoldDegS, cross: 0.05)
+        XCTAssertEqual(r.all, 1)
+        let one = try XCTUnwrap(r.kept.first)
+        // The turn's 300 ms and the 300 ms after it.
+        XCTAssertEqual(one.heldS, 0.599, accuracy: 0.002)
+        XCTAssertEqual(one.peakDegS, 200.25, accuracy: 0.1)
+        XCTAssertEqual(abs(one.turnedDeg.y), 60, accuracy: 0.1)
+        XCTAssertEqual(abs(one.turnedDeg.z), 3, accuracy: 0.05)
+        XCTAssertFalse(one.capped)
+        // 5 percent of a 60 degree turn read about the wrong axis: the tilt ends 2.9 degrees off, less what the first
+        // 50 ms of levelling takes back, and none of it about the head's up.
+        let off = (one.offDeg.x * one.offDeg.x + one.offDeg.z * one.offDeg.z).squareRoot()
+        XCTAssertEqual(off, 2.8, accuracy: 0.15)
+        XCTAssertEqual(one.offDeg.y, 0, accuracy: 0.01)
+    }
+
+    func testAGyroThatReadsTrueLeavesNothingOff() throws {
+        let one = try XCTUnwrap(releases(hold: PoseTiming.tiltHoldDegS, cross: 0).kept.first)
+        XCTAssertEqual(one.offDeg.x, 0, accuracy: 0.01)
+        XCTAssertEqual(one.offDeg.z, 0, accuracy: 0.01)
+    }
+
+    func testNoHoldNothingMeasuredAndALongTurnIsMarked() throws {
+        XCTAssertEqual(releases(hold: 0, cross: 0.05).all, 0)
+        // 3 s of turning: the hold ends at its 2 s, the head still turning.
+        let long = try XCTUnwrap(releases(hold: PoseTiming.tiltHoldDegS, cross: 0.05, turnS: 3).kept.first)
+        XCTAssertTrue(long.capped)
+        XCTAssertEqual(long.heldS, 2.001, accuracy: 0.002)
+    }
+
+    func testTheLineSaysWhatEachTurnLeftOff() {
+        let none = HostRenderTestPlan.tiltReleasesLine([], all: 0)
+        XCTAssertTrue(none.contains("none measured"))
+        let r = HeadFusion.TiltRelease(heldS: 0.6, peakDegS: 279, turnedDeg: SIMD3(-2, 61.5, 3), offDeg: SIMD3(-0.4, 0, 2.1), capped: false)
+        let line = HostRenderTestPlan.tiltReleasesLine([r], all: 1)
+        XCTAssertTrue(line.contains("1: turned yaw +61.5 pitch -2.0 roll +3.0 deg in 0.60 s, peak 279 deg/s: off by roll +2.1 pitch -0.4 deg"), line)
+        XCTAssertTrue(line.contains("1 measured in all, the largest with the head calm: roll 2.1, pitch 0.4 deg"), line)
+    }
+}

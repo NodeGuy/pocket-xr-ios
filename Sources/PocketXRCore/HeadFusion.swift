@@ -99,6 +99,17 @@ public final class HeadFusion: @unchecked Sendable {
     private var tiltHeldUntil: UInt64 = 0
     private var tiltHoldBegan: UInt64?
     private var tiltHeldCount = 0
+    // Build 28: each tilt hold's end measured (TiltRelease). The hold under way, the one being measured, and those done.
+    private var wasTiltHeld = false
+    private var holdBeganTs: UInt64 = 0
+    private var holdPeak = 0.0
+    private var holdTurned = SIMD3<Double>(0, 0, 0)
+    private var releasePending: TiltRelease?
+    private var releaseAt: UInt64 = 0
+    private var releaseSum = SIMD3<Double>(0, 0, 0)
+    private var releaseN = 0
+    private var releases = [TiltRelease]()
+    private var releaseCount = 0
     private var wantRecentre = true
     private var recentreYaw = 0.0
     // The pitch the last recentre took as straight ahead, radians (0 on the horizon), and whether the recentre that
@@ -144,6 +155,34 @@ public final class HeadFusion: @unchecked Sendable {
         tiltHoldRate = rate
         tiltHeldUntil = 0
         tiltHoldBegan = nil
+        wasTiltHeld = false
+        releasePending = nil
+    }
+
+    /// Build 28: what the gyro alone left the tilt off by over one tilt hold, read from the accelerometer as the hold
+    /// ended. A scene seen to tilt after a quick turn and then level itself over a second or two is this, corrected.
+    public struct TiltRelease: Equatable, Sendable {
+        /// How long the hold lasted, seconds, and the fastest turn in it, deg/s.
+        public var heldS: Double
+        public var peakDegS: Double
+        /// The gyro summed over the hold, degrees about the head's x (pitch), y (yaw) and z (roll).
+        public var turnedDeg: SIMD3<Double>
+        /// The tilt's error as the hold ended, degrees about the head's x (pitch) and z (roll): the mean, over the
+        /// first tiltReleaseSteps steps the accelerometer was trusted in, of the turn its correction asked for.
+        public var offDeg: SIMD3<Double>
+        /// The hold ended at its longest (tiltHoldMaxNs) with the head still turning, so the reading is in motion.
+        public var capped: Bool
+    }
+
+    /// The steps a hold's end is measured over, how long after the end they may come, and how many are kept.
+    public static let tiltReleaseSteps = 50
+    public static let tiltReleaseWithinNs: UInt64 = 500_000_000
+    public static let tiltReleasesKept = 200
+
+    /// The holds measured so far (all of them counted, the first tiltReleasesKept kept).
+    public var tiltReleases: (all: Int, kept: [TiltRelease]) {
+        lock.lock(); defer { lock.unlock() }
+        return (releaseCount, releases)
     }
 
     /// The steps the tilt hold left the accelerometer out of, and all the steps used so far.
@@ -234,6 +273,7 @@ public final class HeadFusion: @unchecked Sendable {
         // The tilt hold: gyro alone while the head turns fast and for a moment after. A stamp that steps back would
         // leave the hold's end far ahead, so a hold with more than its own length left is over.
         var tiltHeld = false
+        var capped = false
         if tiltHoldRate > 0 {
             if (w * w).sum().squareRoot() > tiltHoldRate { tiltHeldUntil = s.timestampNs &+ Self.tiltHoldAfterNs }
             let left = Int64(bitPattern: tiltHeldUntil &- s.timestampNs)
@@ -248,7 +288,27 @@ public final class HeadFusion: @unchecked Sendable {
                 tiltHeld = Int64(bitPattern: s.timestampNs &- began) <= Int64(Self.tiltHoldMaxNs)
             }
             if tiltHeld { tiltHeldCount += 1 }
+            capped = inHold && !tiltHeld
         }
+        // Build 28: the hold's length, fastest turn and the gyro's sum; at its end, the measuring begins.
+        if tiltHeld {
+            if !wasTiltHeld {
+                holdBeganTs = s.timestampNs
+                holdPeak = 0
+                holdTurned = SIMD3<Double>(0, 0, 0)
+                releasePending = nil
+            }
+            holdPeak = max(holdPeak, (w * w).sum().squareRoot())
+            holdTurned += w * dt
+        } else if wasTiltHeld {
+            let toDeg = 180 / Double.pi
+            releasePending = TiltRelease(heldS: Double(Int64(bitPattern: s.timestampNs &- holdBeganTs)) / 1e9, peakDegS: holdPeak * toDeg,
+                                         turnedDeg: holdTurned * toDeg, offDeg: SIMD3<Double>(0, 0, 0), capped: capped)
+            releaseAt = s.timestampNs
+            releaseSum = SIMD3<Double>(0, 0, 0)
+            releaseN = 0
+        }
+        wasTiltHeld = tiltHeld
         // Tilt: the accelerometer reads the reaction to gravity, "up", in head axes.
         if !tiltHeld, an > 0, let gm = gMag, abs(an / gm - 1) < 0.1 {
             let upEst = q.conjugate.rotate(SIMD3(0, 1, 0))
@@ -258,6 +318,23 @@ public final class HeadFusion: @unchecked Sendable {
                 am.z * upEst.x - am.x * upEst.z,
                 am.x * upEst.y - am.y * upEst.x
             )
+            if let pending = releasePending {
+                let since = Int64(bitPattern: s.timestampNs &- releaseAt)
+                if since < 0 || since > Int64(Self.tiltReleaseWithinNs) {
+                    releasePending = nil
+                } else {
+                    releaseSum += e
+                    releaseN += 1
+                    if releaseN >= Self.tiltReleaseSteps {
+                        var done = pending
+                        // |e| is the sine of the angle between the two ups: the angle itself, this small.
+                        done.offDeg = releaseSum / Double(releaseN) * (180 / Double.pi)
+                        if releases.count < Self.tiltReleasesKept { releases.append(done) }
+                        releaseCount += 1
+                        releasePending = nil
+                    }
+                }
+            }
             w += Self.kp * e
         }
         let half = 0.5 * dt
