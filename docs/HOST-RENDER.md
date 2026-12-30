@@ -168,7 +168,7 @@ Hz). The glasses' log has `CheckAndOperateLifecycle: id=nr_perception_id_#dof li
 `TriggerPluginLifecycleRelease!` / `Stop!` 18 times in the Follow run, 6 in the Anchor run: not shown in full yet, a
 lead for what makes them leave.
 
-**Build 25 (not yet run).** Seen in build 24's run: the window slides smoothly while the head turns fast, and as the
+**Build 25 (as planned, before its run).** Seen in build 24's run: the window slides smoothly while the head turns fast, and as the
 turn ends the scene is tilted about 5 degrees and stays so until the next turn. Two things in our own poses can do
 that. The head's real roll (build 24 measured 2 to 7 degrees of change across those turns, against the level room). And
 the windows' frame: a recentre takes the head's pitch as straight ahead (`recentreFollowsTilt`), so the frame the
@@ -181,6 +181,16 @@ degrees at 5 degrees of pitch): recentre looking level for this run. If the tilt
 turn's log line says, of the tilt after the turn, how much was real roll and how much the frame (the roll in the
 windows' frame, and how far up straight ahead was set). If it stays, the glasses add it. Not levelled: the angular
 velocity fields. Within 3 degrees of straight up or down the roll is left in (a jump there).
+
+**Build 25, run in Anchor (120 Hz) with the roll left out:** the windows now turn with the head's roll, as meant, but
+in steps, not smoothly; before the test (the app's ordinary Space) they counter-turn smoothly. So the steps are not the
+roll in our poses: none was sent, and straight ahead was set 0.6 degrees up, so the windows' frame added none either
+(the head's real roll after the three quick turns read -0.3, 1.8 and -3.9 degrees). Something in the glasses turns the
+picture about the view axis in steps. A lead, not shown: their `[warp_timing]` line reads `offset:19(608) special:2(384)
+get_frame_and_gdc_conf:0(128)` under host render against `offset:4(128) special:6(896) get_frame_and_gdc_conf:5(768)`
+in their own Anchor, and they log `config_gdc Task queue of size 1 is full, Discarding the new task` at a drop, as if
+under host render most of the warp were a plain shift and the full remap (which a roll needs) were set up rarely. Next:
+fixed frames, where the glasses do all the warping, with the head tilted slowly.
 
 **Also learnt:**
 
