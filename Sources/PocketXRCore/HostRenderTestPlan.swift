@@ -351,7 +351,7 @@ public enum HostRenderTestPlan {
     public static func pullLine(followed: Int, gentle: Int, asked: Bool) -> String {
         let share: Int = followed > 0 ? gentle * 100 / followed : 0
         var line: String = "host render test: the tilt followed the accelerometer in \(followed) steps while the poses went, "
-            + "\(gentle) of them gently (\(share)%: Android's pull, \(HeadFusion.gentleKp) a second with the head quiet and "
+            + "\(gentle) of them gently (\(share)%: \(HeadFusion.gentleKp) a second with the head quiet and "
             + "\(HeadFusion.gentleKpMoving) with it moving, in place of \(HeadFusion.kp))"
         if asked, gentle == 0 { line += "; asked for but never used: the gyro's offset was not known" }
         if !asked, gentle == 0 { line += "; not asked for" }

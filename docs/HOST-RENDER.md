@@ -399,12 +399,22 @@ the log the report kept, so the matrix's values are not known here).
   quiet (under about 3 deg/s) and 0.005 with it moving since 0.5.11, for the same symptom ("the room tilted toward
   that false up at 1 to 2 degrees a second").
 
-**Build 30 (nothing new sent to the glasses):** the host render test's head tracking follows the accelerometer at
-Android's pull, 0.05 a second quiet and 0.005 moving ("Tilt levelling: Gentle", on unless switched to "Hard"), once
-the gyro's offset is known (measured, or saved from an earlier run): at 0.05 an offset left in leaves the tilt off by
-twenty times its degrees a second. Without one the pull is 1.0 as before, and the log's "the tilt followed the
-accelerometer ..." line says how many steps were gentle. The hold in a turn stays. Outside the test the tracking is as
-it was.
+**Build 30 (nothing new sent to the glasses):** the host render test's head tracking follows the accelerometer
+gently: 0.3 a second with the head quiet (under about 3 deg/s) and 0.02 with it moving, in place of 1.0 at any speed
+("Tilt levelling: Gentle", on unless switched to "Hard"). The hold in a turn stays; past its limit a 15 degree false
+lean now pulls at 0.3 degrees a second where it pulled at 15. Outside the test the tracking is as it was.
+
+- **Not Android's lowest values** (0.05 and 0.005). A gentle pull shows an error b in the gyro's offset as a tilt of
+  b / pull: at 0.05 and 0.005 an offset 0.05 deg/s out is a degree with the head quiet and nearly six after three
+  minutes of a head never quiet (the review's simulation). Android can afford them: it learns the offset more
+  strictly (four still seconds, later changes trusted only when small) and goes on learning it while worn, pulls at
+  0.3 while it is still learning, and settles at 1.0 at its start. This port has none of that; one worn "still" spell
+  of two seconds replaces the offset whole and may be a tenth of a degree a second out.
+- **Only once the gyro's offset is known** (measured, or saved from an earlier run). Without one the pull is 1.0 as
+  before, and the log's "the tilt followed the accelerometer ..." line says how many steps were gentle.
+- **Known and left:** a tilt standing when the gentle pull goes on (a turn just before the poses start, or a gap in
+  the sensor stream) levels at 0.3 once the head is quiet, a few seconds, not at once; a recentre does not level
+  roll; as the test ends the pull is 1.0 again and whatever tilt had built up levels within a second or two.
 
 ## What host render is
 

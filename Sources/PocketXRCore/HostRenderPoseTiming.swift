@@ -160,8 +160,8 @@ public enum PoseTiming {
         /// the glasses with 10015) is applied to the raw gyro in the head fusion (HeadFusion.setGyroMatrix), as
         /// Android does. The app sets the fusion; nothing in the pose's bytes says so.
         public var factoryGyro = false
-        /// The host render test only (build 30): the head fusion's tilt follows the accelerometer gently, Android's
-        /// way (HeadFusion.setGentlePull), in place of this port's hard pull at any speed. The app sets the fusion;
+        /// The host render test only (build 30): the head fusion's tilt follows the accelerometer gently, as Android
+        /// has since 0.5.11 (HeadFusion.setGentlePull), in place of this port's hard pull at any speed. The app sets the fusion;
         /// nothing in the pose's bytes says so.
         public var gentleTilt = false
 

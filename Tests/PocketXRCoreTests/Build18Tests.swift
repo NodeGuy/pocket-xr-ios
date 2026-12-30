@@ -711,9 +711,9 @@ final class Build29Tests: XCTestCase {
 
 /// Build 30: the tilt follows the accelerometer gently (Android's pull) once the gyro's offset is known.
 final class Build30Tests: XCTestCase {
-    /// A level head on a One that turns about its up axis at 200 deg/s for three seconds, a second longer than the
-    /// tilt hold lasts, while the sensor is pushed sideways by 3 m/s2 (17 degrees of false lean). The roll against
-    /// the level as the turn ends, degrees.
+    /// A level head on a One that turns about its up axis at 200 deg/s for 2.4 seconds, 0.4 longer than the tilt hold
+    /// lasts, while the sensor is pushed sideways by 3 m/s2 (17 degrees of false lean). The roll against the level
+    /// as the turn ends, degrees. (No longer: the head goes on turning, which carries the lean from roll into pitch.)
     private func rollAfterALongTurn(gentle: Bool, offsetKnown: Bool) -> (roll: Double, fusion: HeadFusion) {
         let f = HeadFusion(axes: .one)
         if offsetKnown { XCTAssertTrue(f.seedBias(SIMD3(0, 0, 0))) }
@@ -727,7 +727,7 @@ final class Build30Tests: XCTestCase {
             }
         }
         feed(1, gyroY: 0, accelX: 0)
-        feed(3, gyroY: 200 * Double.pi / 180, accelX: 3)
+        feed(2.4, gyroY: 200 * Double.pi / 180, accelX: 3)
         let level = (f.recentreTilt * f.view()).normalized
         return (TurnWatch.rollDeg(level), f)
     }
@@ -736,17 +736,17 @@ final class Build30Tests: XCTestCase {
         XCTAssertEqual(HeadFusion.pull(gentle: false, offsetKnown: true, rateRadS: 0), HeadFusion.kp)
         XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: false, rateRadS: 0), HeadFusion.kp)
         XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: false, rateRadS: 3), HeadFusion.kp)
-        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 0), 0.05)
-        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 0.049), 0.05)
-        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 0.05), 0.005)
-        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 5), 0.005)
+        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 0), 0.3)
+        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 0.049), 0.3)
+        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 0.05), 0.02)
+        XCTAssertEqual(HeadFusion.pull(gentle: true, offsetKnown: true, rateRadS: 5), 0.02)
     }
 
     func testAHeadKeptMovingPastTheHoldNoLongerTiltsTheScene() {
         let hard = rollAfterALongTurn(gentle: false, offsetKnown: true)
         let gentle = rollAfterALongTurn(gentle: true, offsetKnown: true)
         XCTAssertGreaterThan(abs(hard.roll), 3, "as before: past the hold's two seconds the tilt goes after the false lean")
-        XCTAssertLessThan(abs(gentle.roll), 0.3, "gently: a second of it moves the tilt by a tenth of a degree")
+        XCTAssertLessThan(abs(gentle.roll), 0.3, "gently: 0.4 s of it moves the tilt by a tenth of a degree or so")
         XCTAssertEqual(hard.fusion.pullSteps.gentle, 0)
         XCTAssertGreaterThan(gentle.fusion.pullSteps.followed, 1000)
         XCTAssertEqual(gentle.fusion.pullSteps.gentle, gentle.fusion.pullSteps.followed)
@@ -768,7 +768,7 @@ final class Build30Tests: XCTestCase {
         XCTAssertTrue(o.description.hasSuffix(", tilt levelled gently"))
         XCTAssertEqual(HostRenderTestPlan.pullLine(followed: 2000, gentle: 500, asked: true),
                        "host render test: the tilt followed the accelerometer in 2000 steps while the poses went, 500 of them gently "
-                       + "(25%: Android's pull, 0.05 a second with the head quiet and 0.005 with it moving, in place of 1.0)")
+                       + "(25%: 0.3 a second with the head quiet and 0.02 with it moving, in place of 1.0)")
         XCTAssertTrue(HostRenderTestPlan.pullLine(followed: 2000, gentle: 0, asked: true).hasSuffix("; asked for but never used: the gyro's offset was not known"))
         XCTAssertTrue(HostRenderTestPlan.pullLine(followed: 2000, gentle: 0, asked: false).hasSuffix("; not asked for"))
     }

@@ -55,11 +55,15 @@ public final class HeadFusion: @unchecked Sendable {
 
     static let kp = 1.0 // how hard tilt follows gravity, 1/s
     /// Build 30, the host render test (setGentlePull): how hard the tilt follows gravity with the head quiet (under
-    /// quietRadS) and with it moving, 1/s. Android's values since 0.5.11 (FusionSettings.kp, kpMoving, quietGyro),
-    /// where 1.0 was found to tilt the room towards a false up at a degree or two a second: the accelerometer reads
-    /// the head's own pushes as a lean. This port still had 0.5.10's 1.0 at any speed.
-    public static let gentleKp = 0.05
-    public static let gentleKpMoving = 0.005
+    /// quietRadS, about 3 deg/s) and with it moving, 1/s, in place of kp at any speed. Android has pulled gently since
+    /// 0.5.11 (FusionSettings: 0.05 quiet, 0.005 moving, 0.3 static or while the offset is still being learnt), where
+    /// 1.0 was found to tilt the room towards a false up at a degree or two a second: the accelerometer reads the
+    /// head's own pushes as a lean. This port still had 0.5.10's 1.0. Not Android's lowest values: a pull this gentle
+    /// shows an error b in the gyro's offset as a tilt of b / pull, and this port learns the offset more crudely
+    /// (two still seconds, up to 3 deg/s taken) than Android does. At 0.3 a tenth of a degree a second is a third of
+    /// a degree; at 0.02 a 15 degree false lean pulls at 0.3 degrees a second where kp pulled at 15.
+    public static let gentleKp = 0.3
+    public static let gentleKpMoving = 0.02
     public static let quietRadS = 0.05
     /// Build 26, the host render test: while the tilt hold is on, the tilt stops following the accelerometer for this
     /// long after the head last turned faster than the hold's rate. A quick turn's stop pushes the sensor sideways,
@@ -156,31 +160,23 @@ public final class HeadFusion: @unchecked Sendable {
     public private(set) var restBlocks = 0
     public private(set) var lastGyro = SIMD3<Double>(0, 0, 0)
 
-    /// Build 26, the host render test: while the head turns faster than [rateDegS] degrees a second, and for
-    /// tiltHoldAfterNs after, the tilt follows the gyro alone and the accelerometer is left out, for tiltHoldMaxNs in
-    /// one go at most; 0 (or anything not a positive number) follows it at any speed, as always.
-    ///
-    /// Why: the sensor sits in front of the neck, so a quick turn pushes it sideways and inwards by a few m/s2. That
-    /// passes the magnitude check (it changes the reading's length by a few percent only) and reads as a lean (2 to
-    /// 3 m/s2 sideways is 12 to 17 degrees), which kp pulls the tilt towards for as long as it lasts and lets go again
-    /// over the next seconds. An estimate, not measured on a head. The glasses under host render seem to turn the
-    /// picture by their own gyro and take our poses in steps (build 25's fixed frames with the roll left out), so a
-    /// pose that leaves the gyro's path in a turn may show as steps; whether it does is what the test's switch is for.
     /// Build 30, the host render test: the tilt follows the accelerometer gently (gentleKp with the head quiet,
     /// gentleKpMoving with it moving) in place of kp at any speed, once the gyro's offset is known (pull).
     ///
     /// Why (build 29's runs): a head kept moving for more than tiltHoldMaxNs came out of the tilt hold still moving,
     /// with the accelerometer reading 6 to 18 degrees off the tracking's up, and at kp the tilt went after it at once:
     /// the scene tilted, then levelled over the next seconds. Turns that ended calm inside the hold were a degree off
-    /// at most. The hold stays as it is; past its limit the pull is now the gentle one.
+    /// at most. The hold stays as it is; past its limit the pull is now the gentle one. No settling at 1.0 when this
+    /// goes on: a tilt standing then levels at gentleKp once the head is quiet, a few seconds.
     public func setGentlePull(_ on: Bool) {
         lock.lock(); defer { lock.unlock() }
         gentlePull = on
     }
 
     /// How hard the tilt follows the accelerometer, 1/s. Gentle only with the gyro's offset known (measured, or the
-    /// one saved last time): at gentleKp an offset b leaves the tilt off by b / gentleKp, five degrees for the quarter
-    /// of a degree a second this 1S's gyro reads at rest, so without one it is kp as always.
+    /// one saved last time): an offset b left in leaves the tilt off by b / gentleKp with the head quiet and heading
+    /// for b / gentleKpMoving while it moves, most of a degree and twelve for the quarter of a degree a second this
+    /// 1S's gyro reads at rest, so without one it is kp as always.
     public static func pull(gentle: Bool, offsetKnown: Bool, rateRadS: Double) -> Double {
         guard gentle, offsetKnown else { return kp }
         return rateRadS < quietRadS ? gentleKp : gentleKpMoving
@@ -192,6 +188,16 @@ public final class HeadFusion: @unchecked Sendable {
         return (followedCount, gentleCount)
     }
 
+    /// Build 26, the host render test: while the head turns faster than [rateDegS] degrees a second, and for
+    /// tiltHoldAfterNs after, the tilt follows the gyro alone and the accelerometer is left out, for tiltHoldMaxNs in
+    /// one go at most; 0 (or anything not a positive number) follows it at any speed, as always.
+    ///
+    /// Why: the sensor sits in front of the neck, so a quick turn pushes it sideways and inwards by a few m/s2. That
+    /// passes the magnitude check (it changes the reading's length by a few percent only) and reads as a lean (2 to
+    /// 3 m/s2 sideways is 12 to 17 degrees), which kp pulls the tilt towards for as long as it lasts and lets go again
+    /// over the next seconds. An estimate, not measured on a head. The glasses under host render seem to turn the
+    /// picture by their own gyro and take our poses in steps (build 25's fixed frames with the roll left out), so a
+    /// pose that leaves the gyro's path in a turn may show as steps; whether it does is what the test's switch is for.
     public func setTiltHold(rateDegS: Double) {
         lock.lock(); defer { lock.unlock() }
         let rate = rateDegS.isFinite && rateDegS > 0 ? rateDegS * .pi / 180 : 0
