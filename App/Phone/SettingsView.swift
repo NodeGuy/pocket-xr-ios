@@ -235,6 +235,13 @@ struct SettingsView: View {
                 Text(L("Accelerometer too (as before)")).tag(false)
             }
             .pickerStyle(.segmented)
+            // Build 30: how hard the tilt follows the accelerometer: gently, as Android does, or hard at any speed as
+            // this port always did. May be changed during a run.
+            Picker(L("Tilt levelling"), selection: Binding(get: { t.gentleTilt }, set: { v in edit { $0.gentleTilt = v } })) {
+                Text(L("Gentle (new)")).tag(true)
+                Text(L("Hard (as before)")).tag(false)
+            }
+            .pickerStyle(.segmented)
             // Build 29: the factory's gyro matrix (read from the glasses with 10015) on the raw gyro, as Android
             // applies it, or the gyro as it reads. May be changed during a run.
             Picker(L("Gyro calibration"), selection: Binding(get: { t.factoryGyro }, set: { v in edit { $0.factoryGyro = v } })) {

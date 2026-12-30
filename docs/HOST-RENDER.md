@@ -378,6 +378,34 @@ in a turn then ran on a gyro with its offset still in). Which of these it was is
   start of runs a minute apart), so a clock offset fixed once per run is fine.
 - Poses stay at 1 kHz with lead 0: the glasses warp each frame strip by strip from the newest pose.
 
+
+**Build 29's runs (2026-12-30): "No difference between the two. Still tilting."** One run with the gyro as it
+reads, one with the factory's matrix (the log confirms it in use; the calibration's own lines came before the part of
+the log the report kept, so the matrix's values are not known here).
+
+- **Turns that ended calm inside the hold were a degree off at most**, with the matrix or without: roll within about
+  half a degree and pitch about +0.9 without it (seven turns of 50 to 60 degrees), roll and pitch 0.6 to 1.4 with it
+  (three turns). No sign that the matrix helps; too few turns to say it does nothing.
+- **Half the holds ended at the two second limit with the head still moving** (6 of the 12 shown in the first run, 5
+  of 10 in the second), and there the accelerometer read 6 to 18 degrees off the tracking's up (pitch always
+  positive, +3.5 to +14: the pull towards the neck; roll either way). Past the limit the tilt followed that at 1.0 a
+  second: several degrees within half a second, levelling again over the seconds after the head calms. That is the
+  tilt seen, and why its count follows how the head is moved: a run of single turns shows hardly any, a head kept
+  moving shows many.
+- **The gyro's offset was not known in either run**: no two still seconds in 148 s on a worn head. Measured once the
+  glasses were put down: x +0.25, y -0.03, z -0.06 deg/s, half a degree in a two second hold. Not the cause; now
+  saved, so later runs start from it.
+- **This port's pull is Android's of 0.5.10**: 1.0 a second at any speed. Android has pulled at 0.05 with the head
+  quiet (under about 3 deg/s) and 0.005 with it moving since 0.5.11, for the same symptom ("the room tilted toward
+  that false up at 1 to 2 degrees a second").
+
+**Build 30 (nothing new sent to the glasses):** the host render test's head tracking follows the accelerometer at
+Android's pull, 0.05 a second quiet and 0.005 moving ("Tilt levelling: Gentle", on unless switched to "Hard"), once
+the gyro's offset is known (measured, or saved from an earlier run): at 0.05 an offset left in leaves the tilt off by
+twenty times its degrees a second. Without one the pull is 1.0 as before, and the log's "the tilt followed the
+accelerometer ..." line says how many steps were gentle. The hold in a turn stays. Outside the test the tracking is as
+it was.
+
 ## What host render is
 
 The glasses normally show the phone's picture on a virtual screen of their own and late-warp it with their own head

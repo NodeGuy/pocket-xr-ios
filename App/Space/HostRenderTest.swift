@@ -54,6 +54,7 @@ final class HostRenderTest: ObservableObject {
         o.noSceneMode = true
         o.holdTilt = true
         o.rollByWarp = true
+        o.gentleTilt = true
         return o
     }
 
@@ -92,6 +93,7 @@ final class HostRenderTest: ObservableObject {
         if running && streaming {
             HostRenderLink.shared.setOptions(o)
             Probe.shared.setTiltHold(rateDegS: o.holdTilt ? PoseTiming.tiltHoldDegS : 0)
+            Probe.shared.setGentlePull(o.gentleTilt)
             setFactoryGyro(o.factoryGyro)
         }
     }
@@ -123,6 +125,8 @@ final class HostRenderTest: ObservableObject {
     private var turnRecentres = -1
     /// The fusion's tilt hold counts when the poses began (build 26), for the run's own share at the end.
     private var tiltHoldAtStart: (held: Int, steps: Int, fusion: ObjectIdentifier)?
+    /// Build 30: the fusion's pull steps as the poses started (Probe.pullSteps).
+    private var pullAtStart: (followed: Int, gentle: Int, fusion: ObjectIdentifier)?
     /// Build 28: the tilt holds measured before the run's poses began (Probe.tiltReleases).
     private var tiltReleasesAtStart: (all: Int, fusion: ObjectIdentifier)?
     private var networkSaid = false
@@ -475,6 +479,8 @@ final class HostRenderTest: ObservableObject {
         }
         HostRenderLink.shared.setOptions(timing)
         Probe.shared.setTiltHold(rateDegS: timing.holdTilt ? PoseTiming.tiltHoldDegS : 0)
+        Probe.shared.setGentlePull(timing.gentleTilt)
+        pullAtStart = Probe.shared.pullSteps()
         setFactoryGyro(timing.factoryGyro)
         let biasAtStart = Probe.shared.biasState()
         AppLog.line(HostRenderTestPlan.biasLine(biasAtStart.state, sinceOpen: biasAtStart.sinceOpen, when: "as the poses start"))
@@ -1052,7 +1058,19 @@ final class HostRenderTest: ObservableObject {
         tiltReleasesAtStart = nil
         let biasAtEnd = Probe.shared.biasState()
         AppLog.line(HostRenderTestPlan.biasLine(biasAtEnd.state, sinceOpen: biasAtEnd.sinceOpen, when: "as the test ends"))
+        if let began = pullAtStart {
+            let now = Probe.shared.pullSteps()
+            let followed: Int = now.followed - began.followed
+            let gentle: Int = now.gentle - began.gentle
+            if now.fusion != began.fusion {
+                AppLog.line("host render test: the head tracking was made anew during the run; the pull's steps not counted")
+            } else if followed > 0, gentle >= 0, gentle <= followed {
+                AppLog.line(HostRenderTestPlan.pullLine(followed: followed, gentle: gentle, asked: timing.gentleTilt))
+            }
+        }
+        pullAtStart = nil
         Probe.shared.setTiltHold(rateDegS: 0)
+        Probe.shared.setGentlePull(false)
         Probe.shared.setGyroMatrix(nil)
         factoryGyroSaid = nil
         let streamed = streaming

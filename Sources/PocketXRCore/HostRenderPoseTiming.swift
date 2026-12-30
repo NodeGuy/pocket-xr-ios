@@ -160,6 +160,10 @@ public enum PoseTiming {
         /// the glasses with 10015) is applied to the raw gyro in the head fusion (HeadFusion.setGyroMatrix), as
         /// Android does. The app sets the fusion; nothing in the pose's bytes says so.
         public var factoryGyro = false
+        /// The host render test only (build 30): the head fusion's tilt follows the accelerometer gently, Android's
+        /// way (HeadFusion.setGentlePull), in place of this port's hard pull at any speed. The app sets the fusion;
+        /// nothing in the pose's bytes says so.
+        public var gentleTilt = false
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
@@ -212,7 +216,8 @@ public enum PoseTiming {
             let tilt: String = holdTilt ? ", tilt held in a turn" : ""
             let boost: String = askBoost ? ", Frame Rate Boost asked for" : ""
             let gyro: String = factoryGyro ? ", the factory's gyro matrix" : ""
-            return poses + scene + record + roll + tilt + boost + gyro
+            let gentle: String = gentleTilt ? ", tilt levelled gently" : ""
+            return poses + scene + record + roll + tilt + boost + gyro + gentle
         }
     }
 

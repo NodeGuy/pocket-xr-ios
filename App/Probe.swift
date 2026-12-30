@@ -117,6 +117,28 @@ final class Probe: @unchecked Sendable {
         return f.view()
     }
 
+    /// Build 30, the host render test: the fusion's gentle pull (HeadFusion.setGentlePull), kept for a fusion made
+    /// later.
+    func setGentlePull(_ on: Bool) {
+        lock.lock()
+        gentlePull = on
+        let f = fusion
+        lock.unlock()
+        f.setGentlePull(on)
+    }
+
+    private var gentlePull = false
+
+    /// The fusion's steps that followed the accelerometer and those at a gentle pull (HeadFusion.pullSteps), and
+    /// which fusion.
+    func pullSteps() -> (followed: Int, gentle: Int, fusion: ObjectIdentifier) {
+        lock.lock()
+        let f = fusion
+        lock.unlock()
+        let p = f.pullSteps
+        return (p.followed, p.gentle, ObjectIdentifier(f))
+    }
+
     /// Build 26, the host render test: the fusion's tilt hold (HeadFusion.setTiltHold), kept for a fusion made later.
     func setTiltHold(rateDegS: Double) {
         lock.lock()
@@ -254,6 +276,7 @@ final class Probe: @unchecked Sendable {
         if changed || mountChanged {
             fusion = HeadFusion(axes: a, mountPitchDeg: mount)
             fusion.setTiltHold(rateDegS: tiltHoldDegS)
+            fusion.setGentlePull(gentlePull)
             fusion.setGyroMatrix(gyroMatrix)
             Probe.seedBias(fusion, axes: a)
             pose = Probe.makePose(fusion)

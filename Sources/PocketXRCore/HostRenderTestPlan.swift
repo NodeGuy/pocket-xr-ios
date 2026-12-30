@@ -345,6 +345,19 @@ public enum HostRenderTestPlan {
         return head + "not known (no two still seconds so far, and none saved): the gyro runs as it reads, so a tilt held in a turn drifts by its whole offset"
     }
 
+    /// Build 30: how the tilt followed the accelerometer while the poses went, as one line: of the steps that
+    /// followed it, how many did so gently. With the gentle pull asked for and none gentle, the gyro's offset was
+    /// not known (HeadFusion.pull).
+    public static func pullLine(followed: Int, gentle: Int, asked: Bool) -> String {
+        let share: Int = followed > 0 ? gentle * 100 / followed : 0
+        var line: String = "host render test: the tilt followed the accelerometer in \(followed) steps while the poses went, "
+            + "\(gentle) of them gently (\(share)%: Android's pull, \(HeadFusion.gentleKp) a second with the head quiet and "
+            + "\(HeadFusion.gentleKpMoving) with it moving, in place of \(HeadFusion.kp))"
+        if asked, gentle == 0 { line += "; asked for but never used: the gyro's offset was not known" }
+        if !asked, gentle == 0 { line += "; not asked for" }
+        return line
+    }
+
     /// Build 28: the run's tilt holds as one line: where the tracking's up stood against the accelerometer's before
     /// each quick turn and as its hold ended. The [shown] fastest of [r] (the run's, the last kept of [all]), in order.
     public static func tiltReleasesLine(_ r: [HeadFusion.TiltRelease], all: Int, shown: Int = 12) -> String {

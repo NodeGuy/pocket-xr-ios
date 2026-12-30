@@ -54,6 +54,13 @@ public final class HeadFusion: @unchecked Sendable {
     }
 
     static let kp = 1.0 // how hard tilt follows gravity, 1/s
+    /// Build 30, the host render test (setGentlePull): how hard the tilt follows gravity with the head quiet (under
+    /// quietRadS) and with it moving, 1/s. Android's values since 0.5.11 (FusionSettings.kp, kpMoving, quietGyro),
+    /// where 1.0 was found to tilt the room towards a false up at a degree or two a second: the accelerometer reads
+    /// the head's own pushes as a lean. This port still had 0.5.10's 1.0 at any speed.
+    public static let gentleKp = 0.05
+    public static let gentleKpMoving = 0.005
+    public static let quietRadS = 0.05
     /// Build 26, the host render test: while the tilt hold is on, the tilt stops following the accelerometer for this
     /// long after the head last turned faster than the hold's rate. A quick turn's stop pushes the sensor sideways,
     /// which the accelerometer reads as a lean; this outlasts it.
@@ -94,6 +101,10 @@ public final class HeadFusion: @unchecked Sendable {
     private var restRunMeans = [SIMD3<Double>]()
     // Build 29: the offset was started from a saved one (seedBias) and has not been measured by this fusion yet.
     private var biasSeeded = false
+    // Build 30: the gentle pull (setGentlePull), and the steps that followed the accelerometer, at any pull and gently.
+    private var gentlePull = false
+    private var followedCount = 0
+    private var gentleCount = 0
     // Build 29: the factory's gyro matrix (setGyroMatrix), 3x3 row-major on the raw gyro, nil for none.
     private var gyroMatrix: [Double]?
     private var gMag: Double?
@@ -155,6 +166,32 @@ public final class HeadFusion: @unchecked Sendable {
     /// over the next seconds. An estimate, not measured on a head. The glasses under host render seem to turn the
     /// picture by their own gyro and take our poses in steps (build 25's fixed frames with the roll left out), so a
     /// pose that leaves the gyro's path in a turn may show as steps; whether it does is what the test's switch is for.
+    /// Build 30, the host render test: the tilt follows the accelerometer gently (gentleKp with the head quiet,
+    /// gentleKpMoving with it moving) in place of kp at any speed, once the gyro's offset is known (pull).
+    ///
+    /// Why (build 29's runs): a head kept moving for more than tiltHoldMaxNs came out of the tilt hold still moving,
+    /// with the accelerometer reading 6 to 18 degrees off the tracking's up, and at kp the tilt went after it at once:
+    /// the scene tilted, then levelled over the next seconds. Turns that ended calm inside the hold were a degree off
+    /// at most. The hold stays as it is; past its limit the pull is now the gentle one.
+    public func setGentlePull(_ on: Bool) {
+        lock.lock(); defer { lock.unlock() }
+        gentlePull = on
+    }
+
+    /// How hard the tilt follows the accelerometer, 1/s. Gentle only with the gyro's offset known (measured, or the
+    /// one saved last time): at gentleKp an offset b leaves the tilt off by b / gentleKp, five degrees for the quarter
+    /// of a degree a second this 1S's gyro reads at rest, so without one it is kp as always.
+    public static func pull(gentle: Bool, offsetKnown: Bool, rateRadS: Double) -> Double {
+        guard gentle, offsetKnown else { return kp }
+        return rateRadS < quietRadS ? gentleKp : gentleKpMoving
+    }
+
+    /// The steps that followed the accelerometer, and those of them at a gentle pull (setGentlePull).
+    public var pullSteps: (followed: Int, gentle: Int) {
+        lock.lock(); defer { lock.unlock() }
+        return (followedCount, gentleCount)
+    }
+
     public func setTiltHold(rateDegS: Double) {
         lock.lock(); defer { lock.unlock() }
         let rate = rateDegS.isFinite && rateDegS > 0 ? rateDegS * .pi / 180 : 0
@@ -433,7 +470,11 @@ public final class HeadFusion: @unchecked Sendable {
                     }
                 }
             }
-            w += Self.kp * e
+            let speed: Double = (w * w).sum().squareRoot()
+            let pull: Double = Self.pull(gentle: gentlePull, offsetKnown: biasReady || biasSeeded, rateRadS: speed)
+            followedCount += 1
+            if pull != Self.kp { gentleCount += 1 }
+            w += e * pull
         }
         let half = 0.5 * dt
         q = (q * Quat(1, w.x * half, w.y * half, w.z * half)).normalized
