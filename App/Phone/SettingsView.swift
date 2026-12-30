@@ -208,6 +208,15 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .disabled(hostRenderTest.running)
+            // Build 27: Frame Rate Boost (10353), an unproven flag from XREAL's Android library. Its read always goes
+            // out; "Ask for it" sets it on only if the read answers a plain off, and the test sets it off again as it
+            // ends. Read when a run starts, so not changed during one.
+            Picker(L("Frame Rate Boost (unproven)"), selection: Binding(get: { t.askBoost }, set: { v in edit { $0.askBoost = v } })) {
+                Text(L("Left alone")).tag(false)
+                Text(L("Ask for it")).tag(true)
+            }
+            .pickerStyle(.segmented)
+            .disabled(hostRenderTest.running)
             // The head's roll. Build 26, "The glasses turn it": frames drawn without it, the poses keep it, so the
             // glasses' warp does the whole roll. "We draw it": in the frames and the poses, as before build 25.
             // Build 25, "Left out": out of both (the Space level with the head). May be changed during a run.

@@ -23,7 +23,9 @@ public final class GlassesNetLog: @unchecked Sendable {
             + "dp edid|GetDpCurrentEdid end|vo info resolution|low_delay_config enable|dpu0 fps|recenter costs"
             // Build 22: why a frame's record or its details were refused (a drop-out), or a frame not shown (a flash).
             + "|bw.decode|Wrong magic|Failed to deserialize|EmbeddedInfoTwin|Failed to get metadata|populate metadata|"
-            + "usb_transfer_time|meta data too close|padding color|not shown reason|frame_id inconsistent",
+            + "usb_transfer_time|meta data too close|padding color|not shown reason|frame_id inconsistent"
+            // Build 27: whatever the glasses say of Frame Rate Boost's read and set.
+            + "|boost",
         options: [.caseInsensitive])
 
     /// Whether [line] is one worth keeping.

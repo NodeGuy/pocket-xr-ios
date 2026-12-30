@@ -387,3 +387,72 @@ final class Build26Tests: XCTestCase {
         XCTAssertEqual(plain, HostRender.poseFrame(q, deviceNs: 1_000_000))
     }
 }
+
+/// Build 27: Frame Rate Boost's pair.
+final class Build27Tests: XCTestCase {
+    func testFrameRateBoostsFramesAreTheLibrarysBodies() throws {
+        XCTAssertEqual(ControlWire.boostGet, 0x2870)
+        XCTAssertEqual(ControlWire.boostSet, 0x2871)
+        let id: UInt32 = 0x8000_0005
+        // The read: an empty request in field 3.
+        XCTAssertEqual(try ControlWire.rpc(ControlWire.boostGet, id), [0x28, 0x70, 0, 0, 0, 6, 0x80, 0, 0, 5, 0x1A, 0x00])
+        // On: field 3 holding field 1 = 1. Off: an empty request, as the read's.
+        XCTAssertEqual(try ControlWire.boostSetFrame(id, on: true), [0x28, 0x71, 0, 0, 0, 8, 0x80, 0, 0, 5, 0x1A, 0x02, 0x08, 0x01])
+        XCTAssertEqual(try ControlWire.boostSetFrame(id, on: false), [0x28, 0x71, 0, 0, 0, 6, 0x80, 0, 0, 5, 0x1A, 0x00])
+    }
+
+    func testTheSetIsASetAndNothingForbiddenIsSendable() {
+        XCTAssertTrue(ControlWire.sendable.contains(ControlWire.boostGet))
+        XCTAssertTrue(ControlWire.sendable.contains(ControlWire.boostSet))
+        XCTAssertTrue(ControlWire.sets.contains(ControlWire.boostSet))
+        XCTAssertFalse(ControlWire.sets.contains(ControlWire.boostGet))
+        XCTAssertTrue(ControlWire.sendable.isDisjoint(with: ControlWire.forbidden))
+        XCTAssertEqual(ControlWire.forbidden, [10079, 10325, 10326, 10327, 10328])
+    }
+
+    /// One answer to request [id] (top bit clear in the answer) whose bytes after the id are [rest].
+    private func answer(_ type: Int, _ rest: [UInt8]) -> ControlWire.Answer? {
+        let frame = ControlWire.header(type, 4 + rest.count) + [0, 0, 0, 5] + rest
+        return ControlWire.Framer().feed(frame).first
+    }
+
+    func testOnlyAPlainFlagCountsAsOffOrOn() throws {
+        // Off: the response (field 4) there and empty. On: its field 2 = 1.
+        let off = try XCTUnwrap(answer(ControlWire.boostGet, [0x22, 0x00]))
+        XCTAssertTrue(off.shaped)
+        XCTAssertEqual(SettingsControl.plainFlag(off), 0)
+        let on = try XCTUnwrap(answer(ControlWire.boostGet, [0x22, 0x02, 0x10, 0x01]))
+        XCTAssertEqual(SettingsControl.plainFlag(on), 1)
+        // No response at all, or one that does not parse: result 0 and no value, but not a plain off.
+        let none = try XCTUnwrap(answer(ControlWire.boostGet, []))
+        XCTAssertEqual(none.result, 0)
+        XCTAssertNil(none.value)
+        XCTAssertFalse(none.shaped)
+        XCTAssertNil(SettingsControl.plainFlag(none))
+        let cut = try XCTUnwrap(answer(ControlWire.boostGet, [0x22, 0x01, 0x10]))
+        XCTAssertFalse(cut.shaped)
+        XCTAssertNil(SettingsControl.plainFlag(cut))
+        // A text or message where the flag would be, a refusal, another number, a second value.
+        XCTAssertNil(SettingsControl.plainFlag(try XCTUnwrap(answer(ControlWire.boostGet, [0x22, 0x03, 0x12, 0x01, 0x41]))))
+        XCTAssertNil(SettingsControl.plainFlag(try XCTUnwrap(answer(ControlWire.boostGet, [0x22, 0x02, 0x08, 0x05]))))
+        XCTAssertNil(SettingsControl.plainFlag(try XCTUnwrap(answer(ControlWire.boostGet, [0x22, 0x02, 0x10, 0x02]))))
+        XCTAssertNil(SettingsControl.plainFlag(try XCTUnwrap(answer(ControlWire.boostGet, [0x22, 0x04, 0x10, 0x01, 0x18, 0x01]))))
+        // Every other answer keeps reading as it did.
+        XCTAssertEqual(off.flag, 0)
+        XCTAssertEqual(on.flag, 1)
+    }
+
+    func testTheGlassesLinesAboutBoostAreKept() {
+        XCTAssertTrue(GlassesNetLog.keeps("[DEBUG] [Leopard] [29.719] Call NRDpGetFrameRateBoostEnable end, value=0,"))
+        XCTAssertFalse(GlassesNetLog.keeps("[DEBUG] [Dove] Sample temperature"))
+    }
+
+    func testTheOptionSaysSoAndIsOffUnlessAsked() {
+        var o = PoseTiming.Options()
+        XCTAssertFalse(o.askBoost)
+        XCTAssertFalse(PoseTiming.Options.baseline.askBoost)
+        XCTAssertFalse(o.description.contains("Boost"))
+        o.askBoost = true
+        XCTAssertTrue(o.description.contains("Frame Rate Boost asked for"))
+    }
+}

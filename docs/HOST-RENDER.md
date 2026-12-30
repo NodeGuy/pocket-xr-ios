@@ -232,6 +232,31 @@ the gyro alone. Only while the test streams its poses (the app's own drawing rea
 as always otherwise. A head kept moving for over 2 s loses the hold until it has been slow for 300 ms, so pause
 between turns. The run's last lines say in how many of the tracking's steps the tilt was held.
 
+**Build 26, one 15 s run (Anchor, 120 Hz, the defaults: the glasses turn the roll, tilt held in a turn):** the tilt
+still arrives in a step as a quick turn ends. So who draws the roll is not it. One turn only (peak 279 deg/s, the head
+then moving for 7.7 s; roll against gravity 1.4 before, -0.6 as it ended, -1.4 after 2 s calm), the tilt held in 28
+percent of the tracking's steps, no frame not shown, skipped or with a pose error. The run ended when the glasses'
+screen went away (the glasses left host render with the head still, their display went from the phone 80 ms later and
+they logged a recentre in their own Anchor): the same three lines as the end of build 25's first run. What starts it
+is not known; a press of the glasses' own button is one guess. The second half of the test ("We draw it") was not
+run under host render: the test was started and stopped again 2 s later, before its poses began, so what was seen then
+("the windows rotate smoothly against the head") was the ordinary Space in the glasses' own Anchor. Still open: "we
+draw it" with the tilt held, and a quick turn with fixed frames.
+
+**Build 27 (not yet run): Frame Rate Boost, at the user's ask, to get 120 Hz without the glasses' Anchor.** XREAL's
+Android library has a Boolean pair by that name, read 10352 (0x2870) and set 10353 (0x2871), found by the user's own
+reading of that library; no capture shows either sent, and the same analysis could not show the 1S uses it (on another
+model the name is a higher display rate bought with half the rows). The test now reads 10352 after the glasses'
+log is on (if it opened), so their own lines may name what the read ran (lines with "boost" in them are kept). With
+"Frame Rate Boost: ask for it" (off by default) it sets 10353 = 1 only if that read is a plain flag reading off
+(`SettingsControl.plainFlag`: result 0, the usual shape of answer, no text, no second value), reads it back, logs the
+screen's mode again, and as the test ends sets it off before scene mode 0: paced as every set, twice at most, counted
+as off only when the off itself answers result 0 and the read agrees. Until then a note is kept across launches, and
+the next run of the test sets it off again first, whatever its switch says. Not covered: the note is not tied to one
+pair of glasses, and if the set changes the display's mode or re-plugs it, the run ends there (the log then shows the
+new mode) rather than going on to host render.
+The tilt and the drops are there from Follow and at 90 Hz too, so the glasses' Anchor is not known to be their cause.
+
 **Also learnt:**
 
 - The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,
@@ -625,6 +650,8 @@ beyond the visible edges so the warp doesn't pull blank borders into view.
 ## Rules kept
 
 - No guessed commands: only ids seen in XREAL's own apps or SDK; `ControlWire.forbidden` (10079, 10325 to 10328)
-  stays refused.
+  stays refused. One exception since build 27, at the user's ask: Frame Rate Boost's pair (10352, 10353) is known
+  from reading XREAL's Android library only, not from a capture. Only the host render test sends it, the read first
+  and the set only on a clean answer to it.
 - Firmware is read only to understand the pose path; nothing modifies or flashes the glasses.
 - No XREAL code in this repository; findings are described in our own words.

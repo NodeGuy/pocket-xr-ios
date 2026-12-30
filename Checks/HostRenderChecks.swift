@@ -103,8 +103,9 @@ func hostRenderChecks() {
           && HostRenderTestPlan.srcFull("1920x1000") == false, "a shrunk picture is not full size")
     check(HostRenderTestPlan.srcFull("odd") == nil, "an unreadable size is unknown")
 
-    // The test sends only ids already on the allow list; nothing new, nothing forbidden.
-    for id in [ControlWire.stereoSet, ControlWire.stereoGet, ControlWire.sizeGet, ControlWire.distanceGet, ControlWire.netLog, ControlWire.sceneMode] {
+    // The test sends only ids on the allow list, nothing forbidden. Build 27 added Frame Rate Boost's pair to the list.
+    for id in [ControlWire.stereoSet, ControlWire.stereoGet, ControlWire.sizeGet, ControlWire.distanceGet, ControlWire.netLog, ControlWire.sceneMode,
+               ControlWire.boostGet, ControlWire.boostSet] {
         check(ControlWire.sendable.contains(id) && !ControlWire.forbidden.contains(id), "the test's \(id) is sendable")
     }
     check(ControlWire.forbidden == [10079, 10325, 10326, 10327, 10328], "the forbidden ids are unchanged")

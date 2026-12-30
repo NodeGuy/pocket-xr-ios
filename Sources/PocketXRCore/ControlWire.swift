@@ -38,14 +38,21 @@ public enum ControlWire {
     /// test starts, to see which mode the glasses are in (it decides their display rate under host render). Read by
     /// XREAL's own SDK and by Pocket XR for Android. Setting it (10079) stays refused.
     public static let displayModeGet = 10078
+    /// Build 27, the host render test only. "Frame Rate Boost" as XREAL's Android library names the pair
+    /// (GetDpFrameRateBoostEnable / SetDpFrameRateBoostEnable, read from that library by the user's own analysis; not
+    /// seen in any capture). A Boolean: the read is an empty request, the set is field 1 = 1 or an empty request for
+    /// off, as every other flag here. What it does on a One, if anything, is not known: on another model the name is
+    /// a higher display rate bought with half the rows. The test reads it and sets it only as SettingsControl's
+    /// TestStep.boost says.
+    public static let boostGet = 10352, boostSet = 10353
 
     public static let sendable: Set<Int> = [
         heartbeat, stereoGet, stereoSet, ultrawideGet, ultrawideSet, sizeRange, sizeGet, sizeSet,
         anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode, netLog, distanceGet,
-        displayModeGet,
+        displayModeGet, boostGet, boostSet,
     ]
     public static let forbidden: Set<Int> = [10079, 10325, 10326, 10327, 10328]
-    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog]
+    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog, boostSet]
 
     public enum WireError: Error { case notSendable(Int) }
 
@@ -163,6 +170,7 @@ public enum ControlWire {
     public static func stereoSetFrame(_ id: UInt32, sbs: Bool) throws -> [UInt8] { try rpc(stereoSet, id, pbVarint(1, sbs ? 1 : 0)) }
     public static func ultrawideSetFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(ultrawideSet, id, pbVarint(1, on ? 1 : 0)) }
     public static func anchorSetFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(anchorSet, id, pbVarint(1, on ? 1 : 0)) }
+    public static func boostSetFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(boostSet, id, pbVarint(1, on ? 1 : 0)) }
     public static func sizeSetFrame(_ id: UInt32, size: Float) throws -> [UInt8] { try rpc(sizeSet, id, pbFloat(1, size)) }
     public static func followFrame(_ id: UInt32) throws -> [UInt8] { try rpc(spaceMode, id, pbVarint(1, spaceFollow)) }
     /// Recentre in Ultrawide (10279, an empty request): the glasses bring their own canvas in front of the head.
@@ -190,6 +198,9 @@ public enum ControlWire {
         public var value: Double?
         public var value2: Double?
         public var text: String?
+        /// Build 27: the answer had its response (field 4) and both it and the message around it parsed. False for an
+        /// answer of some other shape, which otherwise reads as result 0 with no value, just as a plain "off" does.
+        public var shaped = true
 
         /// The value as a whole flag: an empty answer is 0 (proto3 leaves zero out).
         public var flag: Int { value.map { $0.isFinite && abs($0) < 1e9 ? Int($0) : 0 } ?? 0 }
@@ -214,15 +225,21 @@ public enum ControlWire {
                 guard type != heartbeat, n >= 4 else { continue }
                 let id = ImuFramer.u32be(body, 0)
                 guard id & 0x8000_0000 == 0 else { continue } // answers have the top bit clear
-                let fields = pbParse(Array(body[4...])) ?? [:]
+                let outer = pbParse(Array(body[4...]))
+                let fields = outer ?? [:]
                 var resp = [Int: [PbValue]]()
-                if case .bytes(let r)? = fields[4]?.last { resp = pbParse(r) ?? [:] }
+                var shaped = false
+                if case .bytes(let r)? = fields[4]?.last {
+                    let inner = pbParse(r)
+                    resp = inner ?? [:]
+                    shaped = outer != nil && inner != nil
+                }
                 var result = 0
                 if case .int(let r)? = resp[1]?.last { result = r }
                 var text: String?
                 if case .bytes(let t)? = resp[2]?.last { text = String(decoding: t, as: UTF8.self) }
                 out.append(Answer(type: type, id: id, result: result, value: resp[2]?.last?.number,
-                                  value2: resp[3]?.last?.number, text: text))
+                                  value2: resp[3]?.last?.number, text: text, shaped: shaped))
             }
             buf.removeFirst(pos)
             return out
