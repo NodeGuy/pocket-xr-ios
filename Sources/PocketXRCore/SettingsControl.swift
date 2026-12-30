@@ -38,9 +38,10 @@ public final class SettingsControl: @unchecked Sendable {
         public var steadyNotKept = 0
         /// Control links opened so far: a new number is a new link (host render stops on one).
         public var linksOpened = 0
-        /// When the newest control link opened, host seconds (ProcessInfo.systemUptime); nil before any. Host render
-        /// waits until the link has been open HostRenderTestPlan.minUpS (Android's guard, from the glasses' uptime).
-        public var linkOpenedUptime: Double?
+        /// The One's space mode (10421, read only) as last read: at link open and, since build 35, every few seconds
+        /// while "Glasses hold the Space" is on, to learn which of it and Spatial Anchor (10404) follows the menu's
+        /// Anchor (10404 read 0 all through build 34's run with Anchor on). nil not read.
+        public var oneSpaceMode: Int?
         public init() {}
     }
 
@@ -225,6 +226,14 @@ public final class SettingsControl: @unchecked Sendable {
     }
     /// The glasses' net log was turned on on this link (host render), to be turned off with it.
     private var netLogOn = false
+    /// Build 35, review: the glasses' net log was turned on (10280 = 1) and no 10280 empty has been answered since, kept
+    /// across links and launches: a link lost mid-run turns off only the phone's side, so the next link on the One
+    /// family sends 10280 empty once (openLink).
+    static let netLogLeftOnKey = "PXRNetLogLeftOn"
+    private static var netLogLeftOn: Bool {
+        get { UserDefaults.standard.bool(forKey: netLogLeftOnKey) }
+        set { UserDefaults.standard.set(newValue, forKey: netLogLeftOnKey) }
+    }
     /// The host render test has ended (jobsLock): its steps still queued send nothing, but scene mode 0.
     private var testOver = true
     /// The host render test's run (jobsLock), counted up by beginTest: a step queued in an earlier run never sends in a
@@ -246,10 +255,14 @@ public final class SettingsControl: @unchecked Sendable {
     public var onHeldJob: @Sendable (String, Int) -> Void = { _, _ in }
     /// Build 34, review: "Glasses hold the Space" is on (jobsLock; setWatch). Spatial Anchor and Ultrawide are read
     /// again every watchS while it is (on the One family, never during the test), so a change in the glasses' own menu
-    /// is seen: Ultrawide ends host render, and Anchor sets the line under the switch and how the Space is drawn.
+    /// is seen: Ultrawide ends host render, and Anchor sets how the Space is drawn (unconfirmed, build 35). Build 35: the
+    /// One's space mode (10421, read only) too, with each change of it and of 10404 logged.
     private var watching = false
     static let watchS = 3.0
     private var lastWatchAt = Date.distantPast
+    /// 10404 and 10421 as last logged (settings thread), so each change is logged once.
+    private var anchorSaid: Int?
+    private var spaceModeSaid: Int?
     /// The app has the test's record on the glasses' screen now (jobsLock): scene mode 1 needs it.
     private var testRecordShown = false
     /// A 0 with no answer was already counted on this link.
@@ -272,7 +285,8 @@ public final class SettingsControl: @unchecked Sendable {
         // Scene mode 0 first, as xreal-spatial-desk, then the glasses' log off.
         defer {
             if netLogOn {
-                _ = try? l.request("net log off") { try ControlWire.netLogFrame($0, on: false) }
+                let a: ControlWire.Answer? = (try? l.request("net log off") { try ControlWire.netLogFrame($0, on: false) }) ?? nil
+                if a != nil { Self.netLogLeftOn = false }
                 netLogOn = false
                 GlassesNetLog.shared.stop()
             }
@@ -362,17 +376,31 @@ public final class SettingsControl: @unchecked Sendable {
     }
 
     /// Build 34, review: Spatial Anchor (10404) and Ultrawide (10277) read again, nothing set (both are read as the test
-    /// starts too); a change is logged and goes to the app.
+    /// starts too); build 35, the space mode (10421) too (read at each link open). Changes go to the app.
     private func watchAnchorAndUltrawide() {
         // From when the reads end: glasses slow to answer are not read again at once (the jobs go first either way).
         defer { lastWatchAt = Date() }
         guard let l = link, !l.closed else { return }
         let anchor: Int? = l.get(ControlWire.anchorGet)?.flag
         let wide: Int? = l.get(ControlWire.ultrawideGet)?.flag
+        // Build 35: and the One's space mode (10421, read only, as at link open), to learn which follows the menu.
+        let mode: Int? = l.get(ControlWire.spaceModeGet)?.flag
         var changed = false
+        // Every change of 10404 and 10421 logged, also one another read caught first.
+        if let anchor, anchor != anchorSaid {
+            plog("settings: 10404 reads \(anchor) now")
+            anchorSaid = anchor
+        }
+        if let mode, mode != spaceModeSaid {
+            plog("settings: 10421 (space mode) reads \(mode) now")
+            spaceModeSaid = mode
+        }
         if let anchor, anchor != state.anchor {
-            plog("settings: Spatial Anchor reads \(anchor) now (10404)")
             state.anchor = anchor
+            changed = true
+        }
+        if let mode, mode != state.oneSpaceMode {
+            state.oneSpaceMode = mode
             changed = true
         }
         if let wide, wide != state.ultrawide {
@@ -383,7 +411,7 @@ public final class SettingsControl: @unchecked Sendable {
         if changed { publish() }
     }
 
-    /// "Glasses hold the Space" on or off (watching): while on, Spatial Anchor and Ultrawide are read every few seconds.
+    /// "Glasses hold the Space" on or off (watching): while on, Spatial Anchor, Ultrawide and the space mode (10421) are read every few seconds.
     public func setWatch(_ on: Bool) {
         jobsLock.lock(); watching = on; jobsLock.unlock()
     }
@@ -444,7 +472,6 @@ public final class SettingsControl: @unchecked Sendable {
         link = l
         linkOpenedAt = Date()
         state.linksOpened += 1
-        state.linkOpenedUptime = ProcessInfo.processInfo.systemUptime
         sizeUnanswered = false
         sizeSilent = 0
         plog("settings: control link open via \(l.via)")
@@ -459,11 +486,31 @@ public final class SettingsControl: @unchecked Sendable {
             // the glasses' own Follow or Anchor mode is not yet known; logged so a tester's report can tell.
             let mode: ControlWire.Answer? = l.get(ControlWire.spaceModeGet)
             plog("settings: the One's space mode (10421, read only): \(mode.map { "result \($0.result), value \($0.flag)" } ?? "no answer")")
+            state.oneSpaceMode = mode?.flag
+            publish()
         }
+        // What the watch logs a change from (build 35).
+        anchorSaid = st.anchor
+        spaceModeSaid = state.oneSpaceMode
         sceneSent = false
         sceneOffCountedOnLink = false
         // A new link: the phone's listener from the old one (maybe another interface) goes; host render opens it again.
         if netLogOn { GlassesNetLog.shared.stop(); netLogOn = false }
+        // Build 35, review: the last link went while the glasses' log was on (or no off was answered): 10280 empty once
+        // on this one, as host render's end sends it. The One family only (the only glasses it is ever turned on for).
+        jobsLock.lock()
+        let going = leaving
+        jobsLock.unlock()
+        if glasses.family == .one, Self.netLogLeftOn, !going {
+            paceSet()
+            let a: ControlWire.Answer? = (try? l.request("net log off (10280, empty), left on by an earlier link") {
+                try ControlWire.netLogFrame($0, on: false)
+            }) ?? nil
+            lastSetAt = Date()
+            plog("settings: the glasses' log may have been left on by an earlier link (lost or quit while host render had it on); "
+                 + "10280 empty sent: \(a.map { "result \($0.result)" } ?? "no answer")")
+            if a != nil { Self.netLogLeftOn = false }
+        }
         // Decided and queued under one lock, so a job landing between can't be overtaken.
         jobsLock.lock()
         let quitting = leaving
@@ -1392,17 +1439,17 @@ extension SettingsControl {
             answer.stereo = link.flatMap { $0.closed ? nil : $0.get(ControlWire.stereoGet)?.flag }
         case .netLogOn:
             let size = l.get(ControlWire.sizeGet)?.value, distance = l.get(ControlWire.distanceGet)?.value
-            plog("host render test: the glasses' own picture: size \(size.map { String(format: "%.2f", $0) } ?? "?"), "
+            plog("\(name): the glasses' own picture: size \(size.map { String(format: "%.2f", $0) } ?? "?"), "
                  + "distance \(distance.map { String(format: "%.1f m", $0) } ?? "?")")
             // Read only: which display mode the glasses are in (it decides their display rate under host render).
             if let mode = l.get(ControlWire.displayModeGet) {
-                plog("host render test: the glasses' display mode (10078, read only): result \(mode.result), value \(mode.value.map { String(format: "%.0f", $0) } ?? "none (0)")")
+                plog("\(name): the glasses' display mode (10078, read only): result \(mode.result), value \(mode.value.map { String(format: "%.0f", $0) } ?? "none (0)")")
             } else {
-                plog("host render test: the glasses' display mode (10078, read only): no answer")
+                plog("\(name): the glasses' display mode (10078, read only): no answer")
             }
             guard let at = GlassesNetLog.addresses(via: l.via, allowUnbound: true),
                   GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) else {
-                plog("host render test: the glasses' log not opened (link \(l.via))")
+                plog("\(name): the glasses' log not opened (link \(l.via))")
                 return answer
             }
             paceSet()
@@ -1410,6 +1457,7 @@ extension SettingsControl {
             lastSetAt = Date()
             // Sent: maybe on even with no answer, so it is turned off at the end either way.
             netLogOn = true
+            Self.netLogLeftOn = true
             answer.result = a?.result
             answer.ok = a?.result == 0
             // As xreal-spatial-desk: their modules connect before anything else goes out, so their first lines are seen.
@@ -1642,7 +1690,10 @@ extension SettingsControl {
         let boostOffSent = testBoostOff(l)
         defer {
             if netLogOn {
-                if !l.closed { _ = try? l.request("net log off (10280, empty)") { try ControlWire.netLogFrame($0, on: false) } }
+                if !l.closed {
+                    let a: ControlWire.Answer? = (try? l.request("net log off (10280, empty)") { try ControlWire.netLogFrame($0, on: false) }) ?? nil
+                    if a != nil { Self.netLogLeftOn = false }
+                }
                 netLogOn = false
                 GlassesNetLog.shared.stop()
             }

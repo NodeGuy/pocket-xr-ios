@@ -237,6 +237,8 @@ final class HostRenderTest: ObservableObject {
                 self.stopWhy = self.stopWhy ?? "host render's engine is busy"
                 AppLog.line("host render test: stopping: \(self.stopWhy ?? "")")
             }
+            // Every kept line of the glasses' log to Pocket XR's log, as always ("Glasses hold the Space" filters them).
+            GlassesNetLog.shared.setFiltered(false)
             GlassesNetLog.shared.watch { line in
                 DispatchQueue.main.async { MainActor.assumeIsolated { HostRenderTest.shared.took(line) } }
             }

@@ -92,6 +92,14 @@ public final class GlassesNetLog: @unchecked Sendable {
     static let maxNewShown = 150
     static let tallyTop = 30
     private var watcher: (@Sendable (String) -> Void)?
+    /// Build 35, "Glasses hold the Space": the lines go only to the watcher (HostRenderLiveLog filters them), none to
+    /// Pocket XR's log from here, nor the kinds' tally as it stops: hours of running would fill it.
+    private var filtered = false
+
+    /// Filtered (true, the live mode) or every kept line logged (false, the host render test), from the next line on.
+    public func setFiltered(_ on: Bool) {
+        lock.lock(); filtered = on; lock.unlock()
+    }
 
     /// Every kept line (keeps) as it comes, on a reader's thread, even past the log's 20 a second: the host render test
     /// reads the glasses' status from them. nil for none.
@@ -160,8 +168,9 @@ public final class GlassesNetLog: @unchecked Sendable {
         counting = false
         let unshown = waiting.count
         waiting = []
+        let quiet = filtered
         lock.unlock()
-        guard seen.lines > 0 else { return }
+        guard seen.lines > 0, !quiet else { return }
         if unshown > 0 { plog("glasses log kinds: \(unshown) kinds came once, faster than they are shown, and were not shown") }
         plog("glasses log kinds: \(seen.kinds) kinds in \(seen.lines) lines"
             + (seen.other > 0 ? " (\(seen.other) more lines of kinds past the first \(LineKinds.maxKinds))" : "")
@@ -172,10 +181,12 @@ public final class GlassesNetLog: @unchecked Sendable {
     /// Counts [line]'s kind; true when it is the first of a kind, isn't shown anyway ([shownAnyway]) and may still be
     /// shown.
     private func firstOfKind(_ line: String, shownAnyway: Bool) -> Bool {
+        // Filtered (the live mode): no kinds counted, so none worked out.
+        if isFiltered { return false }
         let kind = LineKinds.kind(String(line.prefix(400)))
         let now = ProcessInfo.processInfo.systemUptime
         lock.lock(); defer { lock.unlock() }
-        guard counting else { return false }
+        guard counting, !filtered else { return false }
         let first = kinds.add(kind: kind)
         guard first || waiting.contains(kind) else { return false }
         if shownAnyway {
@@ -253,7 +264,9 @@ public final class GlassesNetLog: @unchecked Sendable {
                 lines += 1
                 let kept = Self.keeps(line)
                 let first = firstOfKind(line, shownAnyway: lines == 1 || kept)
-                if lines == 1 || kept {
+                if isFiltered {
+                    // The watcher alone (the live mode's filter).
+                } else if lines == 1 || kept {
                     if allow() { plog("glasses log [\(id)]: \(String(line.suffix(240)))") }
                 } else if first {
                     plog("glasses log [\(id)], a new kind of line: \(String(line.suffix(240)))")
@@ -269,8 +282,10 @@ public final class GlassesNetLog: @unchecked Sendable {
             }
             if buf.count > 1 << 16 { buf.removeAll() } // no line ends: not a log
         }
-        if allow() { plog("glasses log [\(id)]: closed after \(lines) lines") }
+        if !isFiltered, allow() { plog("glasses log [\(id)]: closed after \(lines) lines") }
     }
+
+    private var isFiltered: Bool { lock.lock(); defer { lock.unlock() }; return filtered }
 
     /// At most 20 kept lines a second, so a flood of errors can't fill the log.
     private func allow() -> Bool {

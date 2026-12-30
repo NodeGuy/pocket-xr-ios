@@ -8,14 +8,13 @@ import Foundation
 /// when they are back, with no time limit: the switch on; glasses of the One family with their control link open and
 /// their head tracking stream up; their screen connected at 3840x1080 side by side (not Ultrawide, also 3840x1080 but
 /// one canvas); the Space head tracked in the room (head tracking on, not Smooth Follow, Desktop, Steady or PC VR);
-/// the app in front; the host render test not running; and the control link open at least minUpS (Android's guard).
+/// the app in front; the host render test not running. Build 35: no wait for the control link's age (the test's 30 s,
+/// Android's guard against scene mode 1 reaching glasses up under 30 s, which reset an Aura once; this never sends scene
+/// mode 1).
 ///
 /// Pure: the conditions, why it doesn't run now, and the line the phone shows under the switch. The app gathers the
 /// conditions, sends and draws.
 public enum HostRenderLivePlan {
-    /// The control link must have been open this long before the poses start: Android's guard of the glasses' uptime
-    /// (iOS can't read it), as the test waits.
-    public static let linkGuardS = HostRenderTestPlan.minUpS
     /// After host render stopped for a settings change, this long before it starts again: the change runs first.
     public static let settingsPauseS = 3.0
     /// After a start that didn't come up, or a run that ended by itself with everything else still holding (the poses
@@ -40,8 +39,6 @@ public enum HostRenderLivePlan {
         /// The glasses picked are of the One family and the control link was started for them.
         public var oneFamily = false
         public var linkUp = false
-        /// Seconds the control link has been open; nil if not known.
-        public var linkOpenS: Double?
         public var sensorStreaming = false
         public var headTracking = true
         public var smoothFollow = false
@@ -56,9 +53,6 @@ public enum HostRenderLivePlan {
         public var screenSizePicked = false
         /// Ultrawide as the glasses last read it (10277); nil not read.
         public var ultrawide: Int?
-        /// Spatial Anchor as the glasses last read it (10404, re-read every few seconds while the switch is on); nil not
-        /// read.
-        public var anchor: Int?
         /// The control link's number (SettingsControl.State.linksOpened): a new one starts the failed starts' count
         /// again.
         public var links = 0
@@ -82,8 +76,6 @@ public enum HostRenderLivePlan {
         case ultrawide
         /// The screen isn't 3840x1080: 3D side by side asked for (as the Space always asks) and not come yet.
         case not3D(width: Int, height: Int, picked: Bool)
-        /// The control link is younger than linkGuardS; [left] seconds more.
-        case linkGuard(left: Double)
 
         /// For the log: why it stops or doesn't start.
         public var reason: String {
@@ -103,7 +95,6 @@ public enum HostRenderLivePlan {
             case .ultrawide: return "the glasses are in Ultrawide"
             case let .not3D(w, h, picked):
                 return "the glasses' screen is \(w)x\(h), not 3840x1080 side by side" + (picked ? " (a Screen size is picked in Settings)" : "")
-            case let .linkGuard(left): return String(format: "the control link is under %.0f s old (%.0f s more)", HostRenderLivePlan.linkGuardS, left)
             }
         }
     }
@@ -126,27 +117,7 @@ public enum HostRenderLivePlan {
         if !HostRenderTestPlan.isSideBySide(width: c.screenWidth, height: c.screenHeight) {
             return .not3D(width: c.screenWidth, height: c.screenHeight, picked: c.screenSizePicked)
         }
-        let left = guardLeftS(linkOpenS: c.linkOpenS)
-        if left > 0 { return .linkGuard(left: left) }
         return nil
-    }
-
-    /// How much longer the control link must stay open before the poses may start: all of linkGuardS when its age isn't
-    /// known.
-    public static func guardLeftS(linkOpenS: Double?) -> Double {
-        guard let open = linkOpenS else { return linkGuardS }
-        return HostRenderTestPlan.guardWaitS(linkOpenS: open)
-    }
-
-    /// The display rate the glasses give under host render with scene mode 1 never sent: their own mode's (measured,
-    /// builds 17 to 23): 120 Hz in Spatial Anchor ([anchor] 1, set by hand in their menu), 60 Hz in Follow; nil if not
-    /// read. Their log, which says it for sure, stays off outside the test.
-    public static func expectedHz(anchor: Int?) -> Int? {
-        switch anchor {
-        case 1?: return 120
-        case 0?: return 60
-        default: return nil
-        }
     }
 
     /// The line under the switch: a format for the app's localisation and its one number, if any.
@@ -195,9 +166,10 @@ public enum HostRenderLivePlan {
         public private(set) var phase = Phase.off
         /// Why it doesn't run, as of the last update (nil when it can).
         public private(set) var block: Block? = .switchOff
-        /// Spatial Anchor for the run under way (10404): read as it started, then as the glasses re-read it (the user
-        /// may change it in their menu while it runs); 1 on, 0 off, nil not read.
-        public private(set) var anchor: Int?
+        /// Build 35: the display rate the glasses' own log gives for the run under way (HostRenderLiveLog), Hz; nil
+        /// before a reading. (Build 34 went by Spatial Anchor, 10404, which read 0 through a run the wearer had Anchor
+        /// on for: it may not be the menu's Anchor.)
+        public private(set) var hz: Int?
         /// Starts that didn't come up since the last one that did (or since the count started again).
         public private(set) var failedStarts = 0
         /// maxFailedStarts were reached: no more tries until the switch, the control link or the screen starts again.
@@ -231,13 +203,11 @@ public enum HostRenderLivePlan {
                 }
                 pause = nil
                 pauseLeft = 0
-                anchor = nil
+                hz = nil
                 failedOnLink = c.links
                 phase = .starting
                 return .start
             case .starting, .running:
-                // Spatial Anchor changed in the glasses' menu while it runs: the line under the switch follows.
-                if phase == .running || anchor != nil, let a = c.anchor { anchor = a }
                 guard let b else { return .none }
                 phase = .stopping
                 pending = nil
@@ -247,18 +217,17 @@ public enum HostRenderLivePlan {
             }
         }
 
-        /// The poses reach the glasses: the run holds the Space, with Spatial Anchor read as [anchor] at its start.
-        public mutating func began(anchor: Int?) {
+        /// The poses reach the glasses: the run holds the Space.
+        public mutating func began() {
             guard phase == .starting else { return }
-            self.anchor = anchor
             phase = .running
             failedStarts = 0
         }
 
-        /// Spatial Anchor as read at the start, before the poses reach the glasses.
-        public mutating func read(anchor: Int?) {
-            guard phase == .starting else { return }
-            self.anchor = anchor
+        /// The display rate the glasses' own log gives now (Hz), for the line under the switch.
+        public mutating func measured(hz: Int?) {
+            guard phase == .starting || phase == .running, let hz else { return }
+            self.hz = hz
         }
 
         /// Live host render holds a settings job (SettingsControl.onHeldJob): a run that is starting or running ends,
@@ -295,22 +264,19 @@ public enum HostRenderLivePlan {
         public var status: Status {
             switch phase {
             case .running:
-                // Running means the poses reach the glasses (and each frame carries its details); whether the glasses
-                // are in host render isn't seen without their log, so it says no more than that.
-                switch anchor {
-                case 1?: return Status("Host render on, 120 Hz")
-                case 0?: return Status("Host render on at 60 Hz: turn Anchor on in the glasses' menu for 120 Hz")
-                default: return Status("Host render on")
+                // Running means the poses reach the glasses (and each frame carries its details); the rate is the
+                // glasses' own reading from their log.
+                switch hz {
+                case nil: return Status("Host render on")
+                case 60?: return Status("Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)")
+                case let rate?: return Status("Host render on, %ld Hz", rate)
                 }
             case .starting:
-                return anchor == 0 ? Status("Starting, at 60 Hz: turn Anchor on in the glasses' menu for 120 Hz") : Status("Starting…")
+                return Status("Starting…")
             case .stopping:
                 return Status("Stopping…")
             case .off:
-                if let b = block {
-                    if case .linkGuard = b, gaveUp { return Status(HostRenderLivePlan.gaveUpText) }
-                    return HostRenderLivePlan.status(b)
-                }
+                if let b = block { return HostRenderLivePlan.status(b) }
                 if gaveUp { return Status(HostRenderLivePlan.gaveUpText) }
                 switch pause {
                 case .settings?: return Status("Paused for a settings change")
@@ -325,12 +291,16 @@ public enum HostRenderLivePlan {
     public static let gaveUpText = "Host render couldn't start; switch it off and on to try again"
 
     /// Build 34, review: with the switch on and Spatial Anchor on, the glasses hold the picture themselves whenever host
-    /// render isn't running (the link's first 30 s, a pause for a settings change, a retry, Smooth Follow or Desktop
-    /// pinned), so the app's own head turn would move the windows twice. Then the Space is drawn head fixed, as in Steady
-    /// mode. Never with the switch off (normal mode as it always was) or while the test runs; nor while host render's
-    /// record is drawn (its own drawing), nor when the app doesn't draw the head's turn anyway ([headTurnDrawn] false:
-    /// head tracking off, Steady, Desktop unpinned). Not while PC VR runs (SteamVR takes the app's head pose, which must
-    /// keep moving) and not when the Space is on the phone's own screen (the glasses' Anchor holds only their picture).
+    /// render isn't running (a pause for a settings change, a retry, Smooth Follow or Desktop pinned), so the app's own
+    /// head turn would move the windows twice. Then the Space is drawn head fixed, as in Steady mode. Never with the
+    /// switch off (normal mode as it always was) or while the test runs; nor while host render's record is drawn (its
+    /// own drawing), nor when the app doesn't draw the head's turn anyway ([headTurnDrawn] false: head tracking off,
+    /// Steady, Desktop unpinned). Not while PC VR runs (SteamVR takes the app's head pose, which must keep moving) and not
+    /// when the Space is on the phone's own screen (the glasses' Anchor holds only their picture).
+    ///
+    /// Build 35: UNCONFIRMED. [anchor] is 10404, which read 0 all through build 34's run on a 1S whose wearer had Anchor
+    /// on, so it may not be the menu's Anchor and this may never be true. Kept as it is until the watch's reads of 10404
+    /// and 10421 (logged at each change and at each live start) show which one follows the menu.
     public static func anchorHoldsPicture(switchOn: Bool, oneFamily: Bool, anchor: Int?, testRunning: Bool,
                                           hostRenderDrawn: Bool, headTurnDrawn: Bool, pcVr: Bool = false,
                                           onGlasses: Bool = true) -> Bool {
@@ -356,7 +326,6 @@ public enum HostRenderLivePlan {
         case let .not3D(_, _, picked):
             return picked ? Status("Waiting for 3D side by side: set Screen size to Automatic")
                 : Status("Waiting for 3D side by side (3840x1080)")
-        case let .linkGuard(left): return Status("Waiting for the link: %ld s", max(1, Int(left.rounded(.up))))
         }
     }
 }

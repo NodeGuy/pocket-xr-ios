@@ -112,23 +112,21 @@ func hostRenderChecks() {
     check(ControlWire.forbidden == [10079, 10325, 10326, 10327, 10328], "the forbidden ids are unchanged")
 
     // Build 34, "Glasses hold the Space" (HostRenderLivePlan): reads 3D, Spatial Anchor and Ultrawide as it starts and
-    // sends scene mode 0 as it ends, all sent by the test too; Spatial Anchor is never set.
-    for id in [ControlWire.stereoGet, ControlWire.anchorGet, ControlWire.ultrawideGet, ControlWire.sceneMode] {
+    // sends scene mode 0 as it ends, all sent by the test too; Spatial Anchor is never set. Build 35: the space mode
+    // (10421) read every few seconds, and the glasses' log on and off (10280), as the test turns it on and off.
+    for id in [ControlWire.stereoGet, ControlWire.anchorGet, ControlWire.ultrawideGet, ControlWire.sceneMode,
+               ControlWire.spaceModeGet, ControlWire.netLog] {
         check(ControlWire.sendable.contains(id) && !ControlWire.forbidden.contains(id), "the live mode's \(id) is sendable")
     }
     var live = HostRenderLivePlan.Conditions()
     live.switchOn = true
     live.oneFamily = true
     live.linkUp = true
-    live.linkOpenS = 12
     live.sensorStreaming = true
     live.screenConnected = true
     live.screenWidth = 3840
     live.screenHeight = 1080
-    check(HostRenderLivePlan.block(live) == .linkGuard(left: 18), "the live mode waits for the link's 30 s")
-    check(HostRenderLivePlan.status(.linkGuard(left: 18)).text == "Waiting for the link: 18 s", "and says how long")
-    live.linkOpenS = 31
-    check(HostRenderLivePlan.block(live) == nil, "then runs")
+    check(HostRenderLivePlan.block(live) == nil, "the live mode runs at once: no wait for the link's age (build 35)")
     live.screenWidth = 1920
     check(HostRenderLivePlan.block(live) == .not3D(width: 1920, height: 1080, picked: false), "only in 3D side by side")
     let proven = PoseTiming.Options.proven

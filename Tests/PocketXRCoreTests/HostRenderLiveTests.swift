@@ -6,13 +6,12 @@ import XCTest
 final class HostRenderLiveTests: XCTestCase {
     typealias Plan = HostRenderLivePlan
 
-    /// Everything holds: the switch on, a One with its link 40 s old, the sensor up, the screen 3840x1080, in front.
+    /// Everything holds: the switch on, a One with its link up, the sensor up, the screen 3840x1080, in front.
     func ready() -> Plan.Conditions {
         var c = Plan.Conditions()
         c.switchOn = true
         c.oneFamily = true
         c.linkUp = true
-        c.linkOpenS = 40
         c.sensorStreaming = true
         c.screenConnected = true
         c.screenWidth = 3840
@@ -59,71 +58,55 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(Plan.block(c), .testRunning, "the test's own line while it runs, whatever else")
     }
 
-    func testTheLinkGuardCountsDown() {
-        var c = ready()
-        c.linkOpenS = 18
-        XCTAssertEqual(Plan.block(c), .linkGuard(left: 12))
-        XCTAssertEqual(Plan.status(.linkGuard(left: 12)).text, "Waiting for the link: 12 s")
-        XCTAssertEqual(Plan.status(.linkGuard(left: 11.2)).text, "Waiting for the link: 12 s", "rounded up")
-        XCTAssertEqual(Plan.status(.linkGuard(left: 0.1)).text, "Waiting for the link: 1 s", "never 0 while waiting")
-        c.linkOpenS = 30
-        XCTAssertNil(Plan.block(c), "30 s open is enough, as Android's guard")
-        c.linkOpenS = nil
-        XCTAssertEqual(Plan.block(c), .linkGuard(left: 30), "an unknown age waits the whole guard")
-        XCTAssertEqual(Plan.linkGuardS, HostRenderTestPlan.minUpS)
-    }
-
-    func testTheMachineCountsDownThenStarts() {
+    /// Build 35: no wait for the control link's age (the test keeps its own 30 s).
+    func testItStartsAtOnceOnANewLink() {
         var m = Plan.Machine()
         var c = ready()
-        c.linkOpenS = 25
-        XCTAssertEqual(m.update(c, now: 100), .none)
-        XCTAssertEqual(m.phase, .off)
-        XCTAssertEqual(m.status.text, "Waiting for the link: 5 s")
-        c.linkOpenS = 30
-        XCTAssertEqual(m.update(c, now: 105), .start)
+        c.links = 1
+        XCTAssertEqual(m.update(c, now: 100), .start, "no link guard")
         XCTAssertEqual(m.phase, .starting)
-        XCTAssertEqual(m.update(c, now: 105.25), .none, "one start, not one a tick")
+        XCTAssertEqual(m.status.text, "Starting…")
+        XCTAssertEqual(m.update(c, now: 100.25), .none, "one start, not one a tick")
+        XCTAssertEqual(HostRenderTestPlan.guardWaitS(linkOpenS: 12), 18, "the test's guard is as it was")
     }
 
-    func testTheAnchorNote() {
+    /// Build 35: the line under the switch gives the glasses' own display rate, from their log.
+    func testTheDisplayRateLine() {
         var m = Plan.Machine()
         XCTAssertEqual(m.update(ready(), now: 0), .start)
-        m.began(anchor: 1)
+        m.measured(hz: 60)
+        XCTAssertEqual(m.status.text, "Starting…", "no rate while it starts")
+        m.began()
         XCTAssertEqual(m.phase, .running)
+        XCTAssertEqual(m.status.text, "Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)", "kept from the start")
+        m.measured(hz: 120)
         XCTAssertEqual(m.status.text, "Host render on, 120 Hz")
-        var off = Plan.Machine()
-        _ = off.update(ready(), now: 0)
-        off.read(anchor: 0)
-        XCTAssertEqual(off.status.text, "Starting, at 60 Hz: turn Anchor on in the glasses' menu for 120 Hz")
-        off.began(anchor: 0)
-        XCTAssertEqual(off.status.text, "Host render on at 60 Hz: turn Anchor on in the glasses' menu for 120 Hz")
+        m.measured(hz: 90)
+        XCTAssertEqual(m.status.text, "Host render on, 90 Hz")
+        m.measured(hz: nil)
+        XCTAssertEqual(m.status.text, "Host render on, 90 Hz", "no reading keeps the last")
         var unknown = Plan.Machine()
         _ = unknown.update(ready(), now: 0)
-        unknown.began(anchor: nil)
-        XCTAssertEqual(unknown.status.text, "Host render on")
-        XCTAssertEqual(Plan.expectedHz(anchor: 1), 120)
-        XCTAssertEqual(Plan.expectedHz(anchor: 0), 60)
-        XCTAssertNil(Plan.expectedHz(anchor: nil))
+        unknown.began()
+        XCTAssertEqual(unknown.status.text, "Host render on", "until a reading arrives")
+        unknown.measured(hz: 120)
+        XCTAssertEqual(unknown.hz, 120)
+        unknown.end(nil)
+        unknown.stopped(now: 1)
+        unknown.measured(hz: 90)
+        XCTAssertEqual(unknown.hz, 120, "a reading while off is ignored")
+        XCTAssertEqual(unknown.update(ready(), now: 1), .start)
+        XCTAssertNil(unknown.hz, "a new run's rate is read afresh")
+        XCTAssertEqual(unknown.status.text, "Starting…")
     }
 
-    /// Review, build 34: Anchor changed in the glasses' menu while it runs (re-read every few seconds) shows at once.
-    func testAnchorChangedWhileItRuns() {
+    /// Review, build 34: Ultrawide turned on in the glasses' menu (also 3840x1080, so only its read shows it) stops
+    /// the run.
+    func testUltrawideReadWhileItRunsStopsIt() {
         var m = Plan.Machine()
         var c = ready()
-        c.anchor = 1
         XCTAssertEqual(m.update(c, now: 0), .start)
-        m.began(anchor: 1)
-        c.anchor = 0
-        XCTAssertEqual(m.update(c, now: 5), .none, "Anchor alone doesn't stop it")
-        XCTAssertEqual(m.status.text, "Host render on at 60 Hz: turn Anchor on in the glasses' menu for 120 Hz")
-        c.anchor = 1
-        _ = m.update(c, now: 8)
-        XCTAssertEqual(m.status.text, "Host render on, 120 Hz")
-        c.anchor = nil
-        _ = m.update(c, now: 9)
-        XCTAssertEqual(m.status.text, "Host render on, 120 Hz", "no answer keeps what was read")
-        // Ultrawide turned on in their menu (also 3840x1080, so only its read shows it) stops the run.
+        m.began()
         c.ultrawide = 1
         XCTAssertEqual(m.update(c, now: 10), .stop("the glasses are in Ultrawide"))
     }
@@ -132,7 +115,7 @@ final class HostRenderLiveTests: XCTestCase {
         var m = Plan.Machine()
         var c = ready()
         XCTAssertEqual(m.update(c, now: 0), .start)
-        m.began(anchor: 1)
+        m.began()
         c.smoothFollow = true
         XCTAssertEqual(m.update(c, now: 10), .stop("Smooth Follow is on"))
         XCTAssertEqual(m.phase, .stopping)
@@ -144,14 +127,13 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(m.status.text, "Off while Smooth Follow is on")
         c.smoothFollow = false
         XCTAssertEqual(m.update(c, now: 12), .start, "no pause after a stop the conditions made")
-        XCTAssertNil(m.anchor, "a new run reads Anchor afresh")
     }
 
     func testItStartsAgainAfterASettingsChange() {
         var m = Plan.Machine()
         let c = ready()
         XCTAssertEqual(m.update(c, now: 0), .start)
-        m.began(anchor: 1)
+        m.began()
         XCTAssertEqual(m.settingsJobWaiting("Steady mode on"), .stop("a settings change waits (Steady mode on)"))
         XCTAssertEqual(m.phase, .stopping)
         XCTAssertEqual(m.settingsJobWaiting("again"), .none, "already stopping")
@@ -172,7 +154,7 @@ final class HostRenderLiveTests: XCTestCase {
         var m = Plan.Machine()
         var c = ready()
         _ = m.update(c, now: 0)
-        m.began(anchor: 1)
+        m.began()
         _ = m.settingsJobWaiting("Steady mode on")
         m.stopped(now: 1)
         c.steady = true
@@ -211,7 +193,7 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(m.update(c, now: now), .none)
         XCTAssertEqual(m.update(c, now: now + 100), .none, "however long")
         XCTAssertEqual(m.status.text, "Host render couldn't start; switch it off and on to try again")
-        // Another reason it can't run says so first; the guard of a link it gave up on doesn't.
+        // Another reason it can't run says so first.
         c.smoothFollow = true
         _ = m.update(c, now: now + 101)
         XCTAssertEqual(m.status.text, "Off while Smooth Follow is on")
@@ -240,7 +222,6 @@ final class HostRenderLiveTests: XCTestCase {
         var m = gaveUp(c)
         XCTAssertTrue(m.gaveUp)
         c.links = 3
-        c.linkOpenS = 40
         XCTAssertEqual(m.update(c, now: 1000), .start, "a new control link")
         c.links = 2
         m = gaveUp(c)
@@ -262,7 +243,7 @@ final class HostRenderLiveTests: XCTestCase {
         }
         XCTAssertEqual(m.failedStarts, Plan.maxFailedStarts - 1)
         XCTAssertEqual(m.update(c, now: now), .start)
-        m.began(anchor: 1)
+        m.began()
         XCTAssertEqual(m.failedStarts, 0, "one that came up clears the count")
         // A run that came up and then lost its poses retries, and isn't counted as a failed start.
         for _ in 1...5 {
@@ -270,7 +251,7 @@ final class HostRenderLiveTests: XCTestCase {
             m.stopped(now: now)
             now += Plan.retryS
             XCTAssertEqual(m.update(c, now: now), .start)
-            m.began(anchor: 1)
+            m.began()
         }
         XCTAssertFalse(m.gaveUp)
         // Settings changes and stops for the conditions don't count either.
@@ -303,7 +284,7 @@ final class HostRenderLiveTests: XCTestCase {
         var m = Plan.Machine()
         let c = ready()
         _ = m.update(c, now: 0)
-        m.began(anchor: 0)
+        m.began()
         m.end(nil)
         m.stopped(now: 1)
         XCTAssertEqual(m.update(c, now: 1), .start, "the screen came back at once: no wait")
@@ -322,7 +303,7 @@ final class HostRenderLiveTests: XCTestCase {
                        "Waiting for 3D side by side: set Screen size to Automatic")
         let all: [Plan.Block] = [.switchOff, .testRunning, .background, .notOne, .desktop, .steady, .pcVr, .smoothFollow,
                                  .headTrackingOff, .noScreen, .noLink, .noSensor, .ultrawide,
-                                 .not3D(width: 0, height: 0, picked: false), .linkGuard(left: 3)]
+                                 .not3D(width: 0, height: 0, picked: false)]
         for b in all where b != .switchOff {
             XCTAssertFalse(Plan.status(b).text.isEmpty, "\(b) has a line")
             XCTAssertFalse(b.reason.isEmpty, "\(b) has a reason for the log")

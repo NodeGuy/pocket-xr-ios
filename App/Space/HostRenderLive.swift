@@ -6,10 +6,11 @@ import UIKit
 ///
 ///   1. 3D side by side, 3840x1080, as the Space always asks for it (SpaceStereo, GlassesControl.apply): nothing of its
 ///      own, it waits for the screen to come up so.
-///   2. Spatial Anchor is the user's, set in the glasses' menu (their panels then run at 120 Hz): read as a run starts
-///      (10404), never set. Scene mode 1 is never sent (it gives 90 Hz, which flashes).
-///   3. The head's poses at 1 kHz on their own connection (HostRenderLink), glasses mode LSR (205), no lead, once the
-///      control link has been open 30 s (Android's guard). The poses alone start host render.
+///   2. Spatial Anchor is the user's, set in the glasses' menu (their panels then run at 120 Hz), never set. Scene mode
+///      1 is never sent (it gives 90 Hz, which flashes).
+///   3. The head's poses at 1 kHz on their own connection (HostRenderLink), glasses mode LSR (205), no lead. The poses
+///      alone start host render. Build 35: no wait for the control link's age (the test waits 30 s, Android's guard
+///      against scene mode 1 reaching glasses up under 30 s; this never sends scene mode 1).
 ///   4. Each frame drawn from the newest pose, frame info (102) before it, the small record in the left eye's top rows;
 ///      the roll by the glasses' warp.
 ///   5. The tilt held in a quick turn and levelled gently, only while the poses go.
@@ -18,20 +19,23 @@ import UIKit
 ///
 /// It runs whenever HostRenderLivePlan's conditions hold, with no time limit, and starts again by itself when they come
 /// back. A settings job that reaches the glasses' settings thread while it runs is held there until host render has
-/// ended (SettingsControl.onHeldJob), then runs, and host render starts again after it. The glasses' own log stays off
-/// (the test turns it on), so whether they leave host render on their own isn't seen here: they go back in by themselves
-/// while the poses flow (the test's experience), and nothing is sent to bring them back.
+/// ended (SettingsControl.onHeldJob), then runs, and host render starts again after it. If the glasses leave host
+/// render on their own they go back in by themselves while the poses flow (the test's experience): nothing is sent to
+/// bring them back. Build 35: the glasses' own log is on for each run, as the test turns it on, filtered down to what
+/// explains a flash (HostRenderLiveLog), and the line under the switch gives their own display rate from it.
 ///
 /// Commands, all of them ones the test sends: reads of 10273, 10404 and 10277 as a run starts (TestStep.liveStart);
-/// reads of 10404 and 10277 every 3 s while the switch is on (SettingsControl.setWatch: Ultrawide turned on in the
-/// glasses' menu ends a run, and Anchor keeps the line under the switch and how the Space is drawn right); LSR (205 in
-/// device message 11000) as the poses' connection opens and again once they arrive; the poses and frame info (11000) on
-/// that connection; scene mode 0 (10281, empty) at the end.
+/// reads of 10404, 10277 and 10421 every 3 s while the switch is on (SettingsControl.setWatch: Ultrawide turned on in
+/// the glasses' menu ends a run); the glasses' log on as the test turns it on (TestStep.netLogOn: reads of their picture's
+/// size and distance and of 10078, then 10280 = 1), and off after scene mode 0 (10280 empty); LSR (205 in device message
+/// 11000) as the poses' connection opens and again once they arrive; the poses and frame info (11000) on that
+/// connection; scene mode 0 (10281, empty) at the end.
 ///
 /// Review, build 34: three starts in a row that don't come up and it stops trying until the switch is turned off and on,
 /// a new control link or the screen comes back (HostRenderLivePlan.maxFailedStarts). With the switch on and the glasses
 /// in Spatial Anchor, the Space is drawn head fixed whenever host render isn't running (SpaceController.anchorHeld),
-/// since the glasses hold the picture themselves then.
+/// since the glasses hold the picture themselves then. Build 35: unconfirmed, as 10404 may not be the menu's Anchor
+/// (HostRenderLivePlan.anchorHoldsPicture); each start logs the value it went by.
 @MainActor
 final class HostRenderLive: ObservableObject {
     static let shared = HostRenderLive()
@@ -60,6 +64,10 @@ final class HostRenderLive: ObservableObject {
     private var liveRun: Int?
     /// It stopped trying (HostRenderLivePlan.maxFailedStarts), said once.
     private var gaveUpSaid = false
+    /// The run's filter of the glasses' own log (build 35); nil while no run has it on.
+    private var glassesLog: HostRenderLiveLog?
+    /// The display rate the glasses' log last gave this run, and whether it was said yet.
+    private var hzSaid: Int?
 
     private init() {}
 
@@ -105,7 +113,6 @@ final class HostRenderLive: ObservableObject {
         c.oneFamily = probe.axesOne
         // The control link, started for the One family (it starts again as the One when the glasses picked change).
         c.linkUp = glasses.linked && glasses.isOne
-        c.linkOpenS = glasses.linkOpenS
         c.sensorStreaming = probe.link == .streaming
         c.headTracking = space.tracking.headTracking
         c.smoothFollow = space.tracking.trackingMode == .smoothFollow
@@ -120,7 +127,6 @@ final class HostRenderLive: ObservableObject {
         }
         c.screenSizePicked = AppModel.shared.screenMode != nil
         c.ultrawide = glasses.state.ultrawide
-        c.anchor = glasses.state.anchor
         c.links = glasses.state.linksOpened
         return c
     }
@@ -159,12 +165,7 @@ final class HostRenderLive: ObservableObject {
             if machine.block == .switchOff || machine.block == nil { blockSaid = nil }
             return
         }
-        // A countdown is one kind, whatever is left.
-        let kind: String
-        switch b {
-        case .linkGuard: kind = "link guard"
-        default: kind = b.reason
-        }
+        let kind = b.reason
         guard kind != blockSaid else { return }
         blockSaid = kind
         AppLog.line("host render: waiting: \(b.reason)")
@@ -266,8 +267,6 @@ final class HostRenderLive: ObservableObject {
         guard stopWhy == nil, let answered = step else { return }
         guard let start = answered else { fail("the glasses' settings did not answer in 30 s"); return }
         guard start.ok else { fail("the glasses' settings could not be read on control link number \(links)"); return }
-        machine.read(anchor: start.anchor)
-        publish()
         if start.sceneHeld == true {
             // As the test: the glasses would come up at 90 Hz. The end sends scene mode 0; the next try goes on.
             fail("scene mode 1 may still be on from an earlier host render test; scene mode 0 goes out now")
@@ -275,15 +274,26 @@ final class HostRenderLive: ObservableObject {
         }
         if start.ultrawide == 1 { fail("the glasses read Ultrawide on"); return }
         guard start.stereo == 1 else { fail("the glasses read 3D \(start.stereo.map { "\($0)" } ?? "?"), not 3D side by side"); return }
-        // Android's guard from the settings thread's own clock (the app's view of the link's age said yes already).
-        if let open = start.linkOpenS, HostRenderTestPlan.guardWaitS(linkOpenS: open) > 0 {
-            guard await hold(HostRenderTestPlan.guardWaitS(linkOpenS: open)) else { return }
+        // Build 35: 10404 read 0 all through build 34's run with Anchor on in the glasses' menu, so both it and the space
+        // mode (10421) are logged, and what the Anchor-held drawing (unconfirmed) goes by.
+        let space = glasses.state.oneSpaceMode
+        AppLog.line("host render: at the start 10404 reads \(Self.show(start.anchor)), 10421 (space mode) \(Self.show(space)); "
+                    + "the Space is drawn head fixed while host render isn't running only when 10404 reads 1 (unconfirmed as "
+                    + "the menu's Anchor), so \(start.anchor == 1 ? "it is" : "it isn't") on these glasses now")
+        // The glasses' own log, as the test turns it on, filtered (HostRenderLiveLog). The run goes on without it.
+        glassesLog = HostRenderLiveLog(start: ProcessInfo.processInfo.systemUptime)
+        hzSaid = nil
+        GlassesNetLog.shared.setFiltered(true)
+        GlassesNetLog.shared.watch { line in
+            DispatchQueue.main.async { MainActor.assumeIsolated { HostRenderLive.shared.took(line) } }
         }
-        let hz = HostRenderLivePlan.expectedHz(anchor: start.anchor)
-        switch start.anchor {
-        case 1?: AppLog.line("host render: Spatial Anchor is on (10404 reads 1): the glasses should show it at 120 Hz")
-        case 0?: AppLog.line("host render: Spatial Anchor is off (10404 reads 0): the glasses show it at 60 Hz; Anchor, turned on in their menu, gives 120 Hz")
-        default: AppLog.line("host render: Spatial Anchor could not be read; the display rate is not known")
+        let logStep = await stepUnlessStopped(.netLogOn(link: links), timeoutS: 20)
+        guard stopWhy == nil, let logAnswer = logStep else { return }
+        if let log = logAnswer {
+            AppLog.line("host render: the glasses' log " + (log.ok ? "on (filtered: leaving and entering host render, frames not shown, "
+                        + "status and error count changes)" : "not on (result \(Self.show(log.result))); host render goes on without it"))
+        } else {
+            AppLog.line("host render: the glasses' log: no answer from the settings thread; host render goes on without it")
         }
         guard engine.drawRecords() else { fail("the record could not be drawn"); return }
         engine.startPoses()
@@ -291,11 +301,11 @@ final class HostRenderLive: ObservableObject {
         guard let fed else { return }
         guard fed else { fail("the head's poses are not reaching the glasses"); return }
         let lsr = engine.sendLateWarpAgain()
-        machine.began(anchor: start.anchor)
+        machine.began()
+        machine.measured(hz: glassesLog?.hz)
         publish()
         heldSince = ProcessInfo.processInfo.systemUptime
-        AppLog.line("host render: on, the glasses hold the Space" + (hz.map { " (display \($0) Hz expected)" } ?? "")
-                    + "; LSR (205) \(lsr ? "sent again" : "not sent again") on the poses' connection")
+        AppLog.line("host render: on, the poses reach the glasses; LSR (205) \(lsr ? "sent again" : "not sent again") on the poses' connection")
         await holdTheSpace()
     }
 
@@ -312,6 +322,8 @@ final class HostRenderLive: ObservableObject {
         _ = SpaceController.shared.takeLateFrames()
         while await hold(0.25) {
             let now = ProcessInfo.processInfo.systemUptime
+            // The glasses' log's count of a minute's events, once the minute is over.
+            if let lines = glassesLog?.flush(now: now) { for l in lines { AppLog.line("host render: " + l) } }
             if HostRenderLink.shared.fed {
                 fedAt = now
             } else if now - fedAt >= HostRenderLivePlan.posesLostS {
@@ -324,8 +336,14 @@ final class HostRenderLive: ObservableObject {
             let info = HostRenderLink.shared.takeFrameInfoStats()
             let outages = engine.infoOutages - outagesSaid
             let late = SpaceController.shared.takeLateFrames()
-            let off = poses.failed > 0 || info.failed > 0 || outages > 0
+            let off = poses.failed > 0 || info.failed > 0 || outages > 0 || (glassesLog?.dropsPending ?? 0) > 0
             if off || now - loggedAt >= HostRenderLivePlan.statsLogS {
+                // The glasses' own numbers since the last of these lines (when their log is on).
+                var glasses = ""
+                if var log = glassesLog {
+                    glasses = "; " + log.takeStats().line
+                    glassesLog = log
+                }
                 let s = timing.stats
                 let span = max(now - windowAt, 0.001)
                 let age = s.ageQuantile(0.5).map { String(format: "%.1f", $0 * 1000) } ?? "?"
@@ -336,13 +354,38 @@ final class HostRenderLive: ObservableObject {
                             + "sample age median \(age) ms, 99th \(age99) ms; "
                             + String(format: "frame info %ld sent, %ld not; %ld late frames on the phone", info.sent, info.failed, late.count)
                             + (late.count > 0 ? String(format: " (the longest %.0f ms after the one before)", late.longestS * 1000) : "")
-                            + (outages > 0 ? "; frame details stopped going out \(outages) times (frames drawn straight ahead meanwhile)" : ""))
+                            + (outages > 0 ? "; frame details stopped going out \(outages) times (frames drawn straight ahead meanwhile)" : "")
+                            + glasses)
                 loggedAt = now
                 outagesSaid = engine.infoOutages
             }
             windowAt = now
         }
     }
+
+    /// A kept line of the glasses' own log (on a reader thread, then here): filtered to Pocket XR's log, and the display
+    /// rate it gives to the line under the switch.
+    private func took(_ line: String) {
+        guard session, var log = glassesLog else { return }
+        let now = ProcessInfo.processInfo.systemUptime
+        // A scene mode 1 to 0 while the run holds is the glasses' own drop, not the run's end.
+        let lines = log.take(line, now: now, counting: machine.phase == .running && stopWhy == nil)
+        glassesLog = log
+        for l in lines { AppLog.line("host render: " + l) }
+        guard let hz = log.hz, hz != hzSaid else { return }
+        if hzSaid == nil {
+            let st = GlassesControl.shared.state
+            AppLog.line("host render: the glasses' display \(hz) Hz (their own log); 10404 reads \(Self.show(st.anchor)), "
+                        + "10421 (space mode) \(Self.show(st.oneSpaceMode))")
+        } else {
+            AppLog.line("host render: the glasses' display \(hz) Hz now (was \(Self.show(hzSaid)))")
+        }
+        hzSaid = hz
+        machine.measured(hz: hz)
+        publish()
+    }
+
+    private static func show(_ v: Int?) -> String { v.map { "\($0)" } ?? "?" }
 
     /// One step on the glasses' settings thread, waited for up to [timeoutS] but not past a stop: nil once the run is
     /// stopping, else the step's answer (itself nil with none in time).
@@ -403,6 +446,16 @@ final class HostRenderLive: ObservableObject {
         }
         let held = heldSince.map { String(format: " after %.0f s", ProcessInfo.processInfo.systemUptime - $0) } ?? ""
         AppLog.line("host render: off\(held): \(why); \(scene)")
+        // The glasses' log went off after scene mode 0 (the end's step); the rest of its lines aren't wanted now. What
+        // its numbers have since the last line of them (a run that ends after a drop) is said here.
+        if var log = glassesLog {
+            for l in log.flush(now: ProcessInfo.processInfo.systemUptime + 60) { AppLog.line("host render: " + l) }
+            if log.anyPending { AppLog.line("host render: since the last line of numbers, " + log.takeStats().line) }
+            glassesLog = log
+        }
+        GlassesNetLog.shared.watch(nil)
+        glassesLog = nil
+        hzSaid = nil
         engine.release()
         engine.endBackground()
         session = false

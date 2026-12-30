@@ -81,12 +81,6 @@ final class GlassesControl {
 
     var linked: Bool { control != nil && state.link }
 
-    /// Seconds the control link has been open, while it is (host render waits until it has been open 30 s).
-    var linkOpenS: Double? {
-        guard linked, let at = state.linkOpenedUptime else { return nil }
-        return ProcessInfo.processInfo.systemUptime - at
-    }
-
     /// Build 29: the glasses' factory calibration, once a control link has read it (SettingsControl.readCalibrationIfDue).
     var factoryCalibration: FactoryCalibration? { control?.factoryCalibration }
 
