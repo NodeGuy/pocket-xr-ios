@@ -267,7 +267,8 @@ default since build 26) the tilt is the gyro's alone through the turn and 300 ms
 wrong in it is there in full when the hold ends; no calibration of the sensor is applied. A sensor merely tilted in
 the frame would not do it (gyro and accelerometer turn together); the gyro's axes not matching the accelerometer's,
 or not square to each other, would. The size is not measured: the log's roll "as the turn ended" against "after 2 s
-calm" moved by about 1 degree in the turns we have, which is a hint, with the head's own stillness not known.
+calm" moved by 0.9, 0.9 and 0.2 degrees in build 24's three turns (before the tilt was held in a turn) and 0.8 in
+build 26's one, which is a hint, with the head's own stillness not known.
 
 **Build 28 (not yet run): that disagreement measured.** Around each tilt hold the tracking now records how far its up
 is from the accelerometer's: just before the hold (the last 50 ms or so) and as it ends (the mean of the first 50
@@ -275,10 +276,22 @@ steps the accelerometer is trusted in, within 500 ms, and how far they spread), 
 turn and the gyro's sum over it. The test lists the fastest twelve as it ends, signed as the turn is (too much roll
 reads with the roll's sign). What it reads is everything the two disagree by: the gyro's error over the hold, but
 also what was there before it (hence "before"), the accelerometer's own offset, and the head's stopping, which the 10
-percent gate on the accelerometer's size lets through (hence "spread"). Reading it: a gyro axis off by a fraction c
-leaves, after a yaw of psi, about c sin psi in one of roll and pitch and c (1 - cos psi) in the other, so one changes
-sign with the turn's direction and stops growing at 90 degrees, and the other does not change sign; fit both, on
-several turns, before taking anything out. Nothing new is sent to the glasses, and the orientation is worked out
+percent gate on the accelerometer's size lets through (a large "spread" is a poor reading; a small one is no proof of
+a good one, since a push steady over the 50 ms spreads nothing). Reading it:
+
+- "Before" and "after" are each in the head's axes of their own moment, so they do not subtract as they stand: a lean
+  fixed in the room moves between roll and pitch as the head yaws. Carry "before" through the yaw psi first (pitch' =
+  pitch cos psi - roll sin psi, roll' = pitch sin psi + roll cos psi), then subtract.
+- A gyro axis off by a fraction c leaves, after a yaw of psi, about c sin psi in one of roll and pitch and
+  c (1 - cos psi) in the other: one changes sign with the turn's direction and stops growing at 90 degrees, the other
+  does not change sign.
+- An accelerometer offset with a gyro that reads true gives the same pattern (1 degree of it: 0.84 one way, 0.49 the
+  other, after 60 degrees), so the fit alone does not say which it is. What tells them apart is the rest: an
+  accelerometer offset is there with the head still for a long time (the tracking levels to it, so "before" reads
+  zero either way) but shows as the levelled picture being off true level; a gyro term shows only after turns and
+  fades. Take nothing out of the gyro on the fit alone.
+
+Nothing new is sent to the glasses, and the orientation is worked out
 exactly as before.
 
 **Also learnt:**

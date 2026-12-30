@@ -163,18 +163,21 @@ public final class HeadFusion: @unchecked Sendable {
         releasePending = nil
     }
 
-    /// Build 28: how far the tracking's up was from the accelerometer's before one tilt hold and as it ended. The
-    /// change across the hold is what the gyro alone did to the tilt, as far as the accelerometer can be trusted in
-    /// those moments (it also reads the head's own stopping and starting, and has its own offset): spreadDeg says how
-    /// steady the reading after was. Sensor axes (the mount of a One Pro is not taken off).
+    /// Build 28: how far the tracking's up was from the accelerometer's before one tilt hold and as it ended; the gyro
+    /// alone ran between the two. Not a plain difference: each is in the head's axes of its own moment, so a lean
+    /// fixed in the room moves between roll and pitch as the head yaws (carry "before" through the yaw first:
+    /// pitch' = pitch cos - roll sin, roll' = pitch sin + roll cos). The accelerometer also reads the head's own
+    /// stopping and starting, and has its own offset, which reads just as a gyro's cross-term does: a large spreadDeg
+    /// is a poor reading after, a small one no proof of a good one. Sensor axes (a One Pro's mount is not taken off).
     public struct TiltRelease: Equatable, Sendable {
         /// How long the hold lasted, seconds, and the fastest turn in it, deg/s.
         public var heldS: Double
         public var peakDegS: Double
         /// The gyro summed over the hold, degrees about the head's x (pitch), y (yaw) and z (roll).
         public var turnedDeg: SIMD3<Double>
-        /// Where the tracking stood against the accelerometer just before the hold (about its last 50 ms), in the
-        /// same sense as offDeg.
+        /// Where the tracking stood against the accelerometer just before the hold, in the same sense as offDeg: a
+        /// running mean over about the last 50 trusted steps outside the holds, so after a hold that ended less than
+        /// that long ago, part of it is from before that one.
         public var beforeDeg: SIMD3<Double>
         /// Where it stood as the hold ended, degrees about x (pitch) and z (roll): the turn the tracking has too much
         /// of (the opposite of the correction asked for), the mean over the first tiltReleaseSteps steps the
