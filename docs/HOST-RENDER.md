@@ -416,6 +416,27 @@ lean now pulls at 0.3 degrees a second where it pulled at 15. Outside the test t
   the sensor stream) levels at 0.3 once the head is quiet, a few seconds, not at once; a recentre does not level
   roll; as the test ends the pull is 1.0 again and whatever tilt had built up levels within a second or two.
 
+**Build 30's run (2026-12-30): the tilt is gone.** "The windows didn't budge." 53 s of poses, stopped by the button.
+
+- The gentle pull was in use for every step that followed the accelerometer (32785 of 32785), on the offset saved
+  from the last run (x +0.250, y -0.023, z -0.053 deg/s; not measured afresh, no two still seconds on the head).
+- Five holds ended at their 2 s limit with the head still moving, the accelerometer then up to 27 degrees off the
+  tracking's up (roll +22.1, -26.9, +15.9, +5.5, -5.9). At 1.0 the tilt went after those; at 0.02 it did not.
+- One quick turn (393 deg/s) with the head not calm for 48 s after: the roll against the level changed by 0.1 degree.
+- No drop out of host render, 120 Hz throughout (fps 60_120, Frame Rate Boost read off, Spatial Anchor read 0 when
+  the link opened), and the glasses' error counters did not move after the entry (not shown 531, pose error 21 at
+  the entry, as every run).
+- Not shown by this run: the drops and the flashing after one, which came late in three-minute runs.
+
+**The 1S's factory calibration, read in this run** (the pair's own; other pairs differ):
+
+- Gyro matrix: scale x +0.63 %, y -0.11 %, z +0.49 %; cross terms 0.1 degree or less. Over a 90 degree turn about x
+  that is 0.57 degree. A table of the gyro's offset against temperature is there (16 entries).
+- Displays against the IMU: left 1.20 degrees (1.17 about y), right 0.58; the two 0.94 apart. Not the 13 degrees
+  another source gives.
+- Display: fx 2486.95 and 2482.02, fy 2465.77 and 2465.89 on 1920 x 1200: 42.2 degrees wide, and 24.7 tall over
+  1080 rows. The app's normal mode draws a 1S 25.8 tall (the One's published 50 degree diagonal), 4 % more.
+
 ## What upstream Android's code says (read 2026-12-30, Android 1.9.5)
 
 Two read-throughs of the Android app's code and its version notes, against what we met here. Nothing was run.
