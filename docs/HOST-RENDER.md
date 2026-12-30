@@ -145,6 +145,20 @@ mode 0 still goes out at the end (if the control link is still the one the run s
 - New, cause not known: on quick head turns the whole scene turned by about 5 degrees one way or the other. Nothing
   in the glasses' log goes with it.
 
+**Build 24 (one 22 s run, Anchor, 120 Hz, no drop):** logging only. It measures the roll of the pose Pocket XR streams,
+against the level room, before each quick head turn and after 2 s of calm, and shows the first line of each kind in the
+glasses' own log that the filter drops.
+
+- The tilt is in our own pose and it stays: roll 0.7 deg, then 2.5 after turning 37 deg left, -2.7 after 61 deg right,
+  4.4 after 66 deg left. It does not fall back in 2 s of calm, though the fusion pulls its tilt to the accelerometer's
+  at 1/s. So gyro and accelerometer agree that the glasses are tipped by that much after the turn: most likely the
+  head's own roll as it turns (not confirmed against a real level edge). The scene is drawn level with the room, so it
+  looks tilted against the display. Nothing in the glasses' log goes with a quick turn.
+- The glasses' log holds their own timing every 10 s: `[input_latency]` about 27 ms, `[new_frame_apply_latency]` about
+  19 ms, `[get_frame_latency]` about 0.5 ms, `[warp_timing]`, `dp fps:60.00` beside `dpu0 fps:120.00`.
+- When the poses' connection opens they log `LeopardServer new connection(3)!` and `check keepalive 3 false`. Whether
+  a keepalive is expected on that connection is not known (a lead for the drops).
+
 **Also learnt:**
 
 - The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,
