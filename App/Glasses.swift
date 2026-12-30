@@ -65,6 +65,8 @@ final class AppModel: ObservableObject {
             guard let self, let s = GlassesSceneDelegate.screen else { return }
             self.display = DisplayInfo.of(s)
             AppLog.line("glasses: screen now \(self.display.currentMode), \(Int(self.display.widthPt))x\(Int(self.display.heightPt)) pt")
+            // Build 40: the Space's field of view depends on the screen's size.
+            SpaceController.shared.useGlassesFov()
         }
     }
 }
@@ -112,6 +114,9 @@ final class GlassesSceneDelegate: UIResponder, UIWindowSceneDelegate {
         if Self.glassesWindow === window { Self.glassesWindow = nil }
         UIApplication.shared.isIdleTimerDisabled = false
         SpaceController.shared.attachGlasses(nil)
+        // Build 40: no glasses screen (Self.screen is nil by now): the last measured angle is held for the phone's preview
+        // and the next glasses screen of its shape (SpaceFov.decide).
+        SpaceController.shared.useGlassesFov()
         window = nil
     }
 }

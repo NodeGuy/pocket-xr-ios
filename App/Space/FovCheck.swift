@@ -8,6 +8,9 @@ import UIKit
 /// draws at, so the report shows how tall the glasses' own picture really is in their normal mode. It changes nothing
 /// the app draws.
 ///
+/// Build 40: the app now draws the Space at the angle this check measured (GlassesOptics.monitorFovYDeg, from the size
+/// factor the settings thread keeps reading outside the check too); the check's "app draws" is that angle as in use.
+///
 /// Commands: reads of 10425 (the menu's diagonal), 10397 (size factor), 10400 (distance), 10421 (space mode), 10277
 /// (Ultrawide) and 10273 (3D) every 3 s (SettingsControl.readForFovCheck); the glasses' log on as host render turns it
 /// on (the phone listens, then 10280 = 1; SettingsControl.netLogStart), and off at the end (10280 empty, the listener
@@ -115,9 +118,13 @@ final class FovCheck: ObservableObject {
         let fx = GlassesControl.shared.factoryCalibration?.displayFx
         let size = GlassesSceneDelegate.screen?.currentMode?.size ?? .zero
         return FovCheckPlan.Context(fx: fx ?? GlassesOptics.monitorFallbackFx, fxFromCalibration: fx != nil,
-                                    appFovYDeg: GlassesChoice.fovYDeg, screenWidth: Int(size.width), screenHeight: Int(size.height),
+                                    appFovYDeg: drawnFovYDeg, screenWidth: Int(size.width), screenHeight: Int(size.height),
                                     readings: readings())
     }
+
+    /// Build 40: the angle the Space is drawn at now (SpaceController.useGlassesFov), no longer always the published one.
+    /// Host render's own angle never applies here: the check doesn't run with it.
+    private var drawnFovYDeg: Double { SpaceController.shared.view.fovYDeg }
 
     private func start() {
         if let why = refusal() {
@@ -143,7 +150,8 @@ final class FovCheck: ObservableObject {
         AppLog.line("fov check: start: \(Int(FovCheckPlan.runS)) s on control link number \(links). Sends: reads of 10425 (the menu's "
                     + "diagonal), 10397 (size factor), 10400 (distance), 10421 (space mode), 10277 (Ultrawide) and 10273 (3D) every "
                     + "\(Int(FovCheckPlan.readEveryS)) s; 10280 = 1 then empty (the glasses' log). Nothing else is set. The Space is "
-                    + String(format: "drawn %.1f° tall and stays so; the model uses %@. ", GlassesChoice.fovYDeg, fxText)
+                    + String(format: "drawn %.1f° tall now (it follows the size factor read; build 40); the model uses %@. ",
+                             drawnFovYDeg, fxText)
                     + "Change the picture size and distance in the glasses' menu, in 2D and 3D")
         status = L("Turning on the glasses' log…")
         // Only the parsed fields go to the log (FovCheckLog), never a raw line.

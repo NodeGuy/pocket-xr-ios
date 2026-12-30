@@ -48,6 +48,9 @@ enum GlassesChoice {
     /// published diagonal the core uses for the model (GlassesOptics: One Pro and Pro+ 57, Air 46, the One, 1S and
     /// anything else 50). iOS can't read the glasses' model, so until this the Space was drawn at the Aura's 38 on every
     /// pair: on a One or 1S (about 26 degrees tall) a head-tracked window then turned less than the head and slid with it.
+    /// Build 40: for the pick the One and 1S use ("one") this is the fallback; with their size factor read the Space
+    /// follows the glasses' own picture instead (SpaceFov.decide, from SpaceController.useGlassesFov). The One Pro and
+    /// Pro+ keep this: the measurement was on a 1S, and their optics differ.
     static var fovYDeg: Double {
         switch model {
         case "aura": return GlassesOptics.auraFovYDeg

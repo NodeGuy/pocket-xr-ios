@@ -18,18 +18,27 @@ final class GlassesControl {
     private var one = false
     private(set) var state = SettingsControl.State()
     var onState: ((SettingsControl.State) -> Void)?
+    /// Build 40: the settings controls started so far: a new number is a new control, whose State.pictureReads counts
+    /// from 0 again (SpaceController counts the readings after a screen change against the control it asked).
+    private(set) var controlRun = 0
 
     /// Starts once the glasses' sensor stream is up over their USB network (not the Simulator's test host).
     func startIfLinked(one: Bool) {
         guard control == nil, UserDefaults.standard.string(forKey: "PXRProbeHost") == nil else { return }
         let glasses = one ? Glasses(name: "XREAL One", family: .one, vendor: Glasses.xreal, product: 0x0437)
                           : Glasses(name: "XREAL Aura", family: .aura, vendor: Glasses.xreal, product: 0x043A)
+        // Build 40, review: the number this control will have, so a state it sends after it was stopped (its thread ends
+        // only at its next turn) is dropped: its pictureReads would count against the new control's.
+        let run = controlRun + 1
         let c = SettingsControl(glasses: glasses) { s in
             DispatchQueue.main.async {
                 MainActor.assumeIsolated {
+                    guard GlassesControl.shared.controlRun == run, GlassesControl.shared.control != nil else { return }
                     let ended = s.steadyNotKept > GlassesControl.shared.state.steadyNotKept
                     GlassesControl.shared.state = s
                     GlassesControl.shared.onState?(s)
+                    // Build 40: the Space's field of view follows the glasses' size factor and Ultrawide.
+                    SpaceController.shared.useGlassesFov()
                     // Android 1.6.29: the glasses restart in Ultrawide, so Steady mode ended; the app forgets it too.
                     if ended { SpaceController.shared.steadyNotKept() }
                 }
@@ -47,6 +56,7 @@ final class GlassesControl {
         // Spatial Anchor and Ultrawide read every few seconds while "Glasses hold the Space" is on (setWatch).
         c.setWatch(watch)
         control = c
+        controlRun = run
         self.one = one
         c.start()
         AppLog.line("glasses: control link started for the \(glasses.name)")
@@ -73,6 +83,9 @@ final class GlassesControl {
         control = nil
         state = SettingsControl.State()
         AppLog.line("glasses: control link stopped, to start again as the \(one ? "XREAL One" : "XREAL Aura")")
+        // Build 40: nothing read now: the Space's field of view goes back to the published one, or holds the last measured
+        // angle for the same pick and screen until the new control has read the size factor (SpaceFov.decide).
+        SpaceController.shared.useGlassesFov()
         startIfLinked(one: one)
     }
 
@@ -86,6 +99,11 @@ final class GlassesControl {
 
     /// The control link was started for the One family (host render's glasses).
     var isOne: Bool { control != nil && one }
+
+    /// Build 40: the glasses' picture read at the settings thread's next idle turn, after the glasses' screen changed
+    /// (SettingsControl.readPictureSoon): the number State.pictureReads has to pass for a reading taken after it, nil with
+    /// no control.
+    func readPictureSoon() -> Int? { control?.readPictureSoon() }
 
     // MARK: Host render: the test (HostRenderTest) and "Glasses hold the Space" (HostRenderLive)
 

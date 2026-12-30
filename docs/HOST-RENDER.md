@@ -120,14 +120,15 @@ setting's key is kept, so the choice carries over). The test stays, for diagnost
   again. Build 37 on the 1S: Follow chosen at 56.7 s, read at 58.8 s, host render off cleanly at 59.4 s (one flash
   from the glasses in between); Anchor on at 99.0 s, host render on again at 103.1 s at 120 Hz. With Anchor on, one
   drop in about 2.5 minutes remains (build 36, at 49.5 s; the same sequence, so the glasses' own doing there too).
-- PC VR crashed twice when tapped in build 35 (not investigated; left for now). Normal mode's head tracking still uses the One's field of view
-  for a 1S (4 % out). Since build 38 the tilt hold and gentle pull are on in every mode (normal mode, Steady, PC VR
+- PC VR crashed twice when tapped in build 35 (not investigated; left for now). Since build 38 the tilt hold and gentle pull are on in every mode (normal mode, Steady, PC VR
   and host render all draw from the one fusion), as the gyro's offset from real stillness (build 33) already was; the
   host render test's Tilt pickers can still turn them off for its run, and its end puts them back on.
-- Normal mode's field of view: build 39 adds a "Field of view check (60 s)" under the host render test, which logs the
-  glasses' own virtual screen (their compositor's `quad`) while the wearer changes its size and distance in their
-  menu, beside a model of it (23.3 degrees tall in 3D at fov 0.95, against the 25.8 the app draws); it reads the menu's
-  diagonal (10425) and its range (10424), new reads, and changes nothing drawn. See docs/FIELD-OF-VIEW.md.
+- Normal mode's field of view: build 39's "Field of view check (60 s)" measured the 1S's own picture in 3D and 2D at
+  several sizes and distances (24.5 degrees tall in 3D at size factor 1.00, 27.0 in 2D 1920x1200, against the 25.8
+  drawn until then), and build 40 draws normal mode with that rule (2 atan of the size factor times the smaller of the
+  width and height limits), the size factor read every 3 s. Still open: other One family models (only the 1S was
+  measured; their reference size is read from the glasses, their fx from the factory calibration). See
+  docs/FIELD-OF-VIEW.md.
 - Anchor is set by hand, in the live mode too (it is only read). (The test can no longer ask for Frame Rate Boost; it
   only sets it off if a run of builds 27 to 30 left it on.)
 

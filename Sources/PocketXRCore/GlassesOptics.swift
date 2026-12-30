@@ -108,7 +108,8 @@ public enum GlassesOptics {
     /// inside both, then scaled by [scale] (the glasses' fov factor: H = s min(H0, W0 / A), each eye A H wide). It
     /// fits three status lines a 1S logged: 2D 1840x1152 at 0.95 gave 2.91 x 1.82, 3D 3840x1080 at 0.95 gave
     /// 5.87 x 1.65 (both eyes), host render 3840x1078 at 1.00 gave 3.09 x 1.74 (one eye), all at 4 m.
-    /// The field of view check logs it beside what the glasses say; nothing the app draws uses it yet. nil for a
+    /// The field of view check logs it beside what the glasses say; nothing the app draws uses it. (Build 40: the app
+    /// draws with monitorFovYDeg, the same rule as measured, with the reference screen read from the glasses.) nil for a
     /// picture, scale, distance or fx that is no number above 0.
     public static func monitorQuad(srcWidth: Int, srcHeight: Int, sideBySide: Bool, scale: Double, distance: Double,
                                    fx: Double) -> MonitorQuad? {
@@ -123,6 +124,102 @@ public enum GlassesOptics {
         let eyeWidth = aspect * height
         return MonitorQuad(eyeWidth: eyeWidth, height: height, quadWidth: eyeWidth * (sideBySide ? 2 : 1),
                            fovYDeg: fovYDeg(height: height, distance: distance) ?? 0)
+    }
+
+    // MARK: Build 40: the glasses' own picture in their normal (monitor) mode, measured, and drawn with
+
+    /// Build 40: the believable range of the displays' fx, pixels; outside it oneHostRenderTanX stands in.
+    public static let monitorFxRange = 500.0...20000.0
+    /// Build 40: the believable range of the reference diagonal (the screen at size factor 1.00 and 4 m), inches.
+    public static let monitorReferenceRange = 80.0...400.0
+    /// Build 40: the believable range of the glasses' size factor (10397). In 2D it grows as the distance shrinks
+    /// (3.80 at 1 m on a 1S), so it goes well past 1.
+    public static let monitorSizeRange = 0.1...6.0
+
+    /// Build 40: the half angle tangent of the reference screen's height (refDiagonalInches across a 16:9 diagonal, at
+    /// monitorReferenceDistance): Href / 8 in docs/FIELD-OF-VIEW.md.
+    static func referenceTanY(_ refDiagonalInches: Double) -> Double {
+        refDiagonalInches * 0.0254 / (1 + (16.0 / 9) * (16.0 / 9)).squareRoot() / (2 * monitorReferenceDistance)
+    }
+
+    /// Build 40: each eye's vertical field of view in the glasses' normal (monitor) mode, degrees, as measured on a 1S
+    /// with the field of view check (docs/FIELD-OF-VIEW.md: every reading within 0.1 degree, 3D side by side and 2D,
+    /// size factor 0.80 to 1.30, distance 1 to 10 m): fovY = 2 atan(S T0), S the size factor (10397), T0 the smaller of
+    /// tanW / A (the widest the picture can be: one display's half width, 960 / fx, over the picture's aspect A, one
+    /// eye's width over its height) and Href / 8 (the tallest: the half height tangent of the reference 16:9 screen,
+    /// refDiagonalInches across, at 4 m). The distance doesn't come into it: in 3D the glasses keep the size factor and
+    /// scale the screen with the distance (10425's inches follow it), in 2D they keep the inches and change the size
+    /// factor, so either way the size factor carries the angle.
+    ///
+    /// Side by side when the screen is at least sbsMinAspect wide (each eye half of it). [fx] nil or outside
+    /// monitorFxRange: oneHostRenderTanX for tanW. [refDiagonalInches] nil or outside monitorReferenceRange: the
+    /// picture is taken as width limited only when it would be against the 1S's reference (monitorReferenceInches; 3D
+    /// 16:9 is), else nil, so the caller falls back rather than guess the height limit (2D 16:10 is height limited, and
+    /// only just). nil too for no screen, or a size factor that is no number or outside monitorSizeRange.
+    public static func monitorFovYDeg(screenWidth: Int, screenHeight: Int, sizeFactor: Double, fx: Double?,
+                                      refDiagonalInches: Double?) -> Double? {
+        guard screenWidth > 0, screenHeight > 0, sizeFactor.isFinite, monitorSizeRange.contains(sizeFactor) else { return nil }
+        let sbs = isSideBySide(width: screenWidth, height: screenHeight)
+        let aspect = Double(screenWidth) / (sbs ? 2 : 1) / Double(screenHeight)
+        var tanW = oneHostRenderTanX
+        if let fx, fx.isFinite, monitorFxRange.contains(fx) { tanW = monitorPanelWidth / 2 / fx }
+        let widest = tanW / aspect
+        let tallest: Double
+        if let ref = refDiagonalInches, ref.isFinite, monitorReferenceRange.contains(ref) {
+            tallest = referenceTanY(ref)
+        } else {
+            guard widest <= referenceTanY(monitorReferenceInches) else { return nil }
+            tallest = widest
+        }
+        let deg = 2 * atan(sizeFactor * min(widest, tallest)) * 180 / Double.pi
+        return deg.isFinite && deg > 0 ? deg : nil
+    }
+
+    /// Build 40: the reference diagonal (the screen at size factor 1.00 and 4 m, inches) derived from one reading of
+    /// the glasses' menu, and how far its rounding lets it be out.
+    public struct MonitorReference: Equatable, Sendable {
+        /// The reference diagonal, inches: inches 4 / (S D).
+        public var inches: Double
+        /// The menu's diagonal (10425) it came from, inches: the larger, the less its rounding to whole inches matters.
+        public var readInches: Double
+        /// The range the true reference lies in, from the menu's whole inches being rounded or cut (38.5 read as 38 on
+        /// a 1S): readInches - 0.5 to readInches + 1, scaled as inches is.
+        public var low: Double
+        public var high: Double
+    }
+
+    /// Build 40: the reference diagonal from one reading of the menu's diagonal [inches] (10425), the size factor
+    /// (10397) and the distance in metres (10400): inches 4 / (S D), because the menu's diagonal grows with both (a 1S:
+    /// 3D at 1 m, 38 in at 1.00, 152; 2D at 1 m, 146 in at 3.80, 153.7; 154 at 4 m and 1.00). nil when any is missing,
+    /// no number or not above 0, the size factor is outside monitorSizeRange, or the result is outside
+    /// monitorReferenceRange.
+    public static func monitorReference(inches: Double?, sizeFactor: Double?, distance: Double?) -> MonitorReference? {
+        guard let inches, let s = sizeFactor, let d = distance, inches.isFinite, inches > 0, s.isFinite,
+              monitorSizeRange.contains(s), d.isFinite, d > 0 else { return nil }
+        let scale = monitorReferenceDistance / (s * d)
+        let ref = inches * scale
+        guard ref.isFinite, monitorReferenceRange.contains(ref) else { return nil }
+        return MonitorReference(inches: ref, readInches: inches, low: (inches - 0.5) * scale, high: (inches + 1) * scale)
+    }
+
+    /// Build 40: which reference to go on with, the one kept so far on this link or a [new] one just derived from a
+    /// read of the glasses' picture, and the disagreeing one waiting to be confirmed ([pending]). The menu shows whole
+    /// inches, so a reading at a small diagonal (38 in at 1 m) is several inches out once scaled, where one at a large
+    /// diagonal is not: a new reading that agrees with the kept one (the kept value inside its range) replaces it only
+    /// when from more inches. Build 40, review: one that disagrees replaces it only when the read before gave a
+    /// disagreeing one too and the two agree (the pending value inside the new one's range); else it waits as pending.
+    /// The three reads are a moment apart, so a read caught while the wearer changed the menu (3 m's 115 in with 4 m's
+    /// distance) mixes two settings: alone it no longer replaces a good reference; the same twice is a real change.
+    /// nil new (no reference from that read): the kept one, and nothing pending (two reads in a row are needed).
+    public static func monitorReference(keeping kept: MonitorReference?, pending: MonitorReference?,
+                                        new: MonitorReference?) -> (kept: MonitorReference?, pending: MonitorReference?) {
+        guard let new else { return (kept, nil) }
+        guard let kept else { return (new, nil) }
+        if kept.inches >= new.low && kept.inches <= new.high {
+            return (kept.readInches >= new.readInches ? kept : new, nil)
+        }
+        if let p = pending, p.inches >= new.low && p.inches <= new.high { return (new, nil) }
+        return (kept, new)
     }
 
     /// The vertical angle a picture [height] tall takes at [distance] (metres; its sign ignored, the glasses give the

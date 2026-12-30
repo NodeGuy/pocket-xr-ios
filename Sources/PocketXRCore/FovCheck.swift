@@ -11,6 +11,9 @@ import Foundation
 ///
 /// Nothing here sends anything. The check changes nothing the app draws.
 ///
+/// Build 40: what the check found on a 1S (docs/FIELD-OF-VIEW.md) is GlassesOptics.monitorFovYDeg, which the app now
+/// draws the Space with on the One family in normal mode; the "app draws" in each line is that angle as in use.
+///
 /// Pure: the parser of the compositor's status line, and the log of a check (FovCheckLog). The app gathers the lines
 /// and the readings, and logs what this returns. Raw lines of the glasses' log are never logged (they can carry
 /// identifiers): only the fields parsed here.

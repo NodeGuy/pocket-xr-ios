@@ -54,7 +54,9 @@ public enum ControlWire {
     /// 0x28B9. XREAL's ControlGlasses Android library names it NRSpaceScreenGetDiagonalInches (read from that library by
     /// the user's own analysis; not seen in any capture). An empty request; the answer's field 2 is a float (fixed32).
     /// Read when a One family control link opens and during the field of view check, to find how the menu's size maps
-    /// to the picture the glasses show (docs/FIELD-OF-VIEW.md). Never sent with a value.
+    /// to the picture the glasses show (docs/FIELD-OF-VIEW.md). Build 40: answered on a 1S, and read every 3 s on a One
+    /// family link, with sizeGet and distanceGet, for the Space's field of view (SettingsControl.keepPictureRead).
+    /// Never sent with a value.
     public static let diagonalInchesGet = 10425
     /// Build 39, read only: the range the menu's diagonal can take, in inches, 0x28B8 (NRSpaceScreenGetDiagonalRangeInches
     /// in the same library). An empty request; the answer's field 2 is the smallest, field 3 the largest, both floats.

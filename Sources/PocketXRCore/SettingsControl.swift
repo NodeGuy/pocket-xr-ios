@@ -18,6 +18,11 @@ public final class SettingsControl: @unchecked Sendable {
     public struct State: Equatable, Sendable {
         public var link = false
         public var stereo: Int?
+        /// Build 40, review: the glasses' 3D (10273) only from an answer with result 0 and the usual shape, for the
+        /// Space's field of view (SpaceFov.decide): stereo above reads a refusal (or an answer of another shape) as 0,
+        /// which would look like 2D and hold the angle on a side by side screen. Set by read() and the reads of the
+        /// glasses' picture (readFlags); nil when refused, on a new link and with no link; an unanswered read leaves it.
+        public var stereoRead: Int?
         public var anchor: Int?
         public var ultrawide: Int?
         public var busy = false
@@ -45,13 +50,32 @@ public final class SettingsControl: @unchecked Sendable {
         /// Build 39, read only, the One family: the glasses' own picture as their menu sets it, read once on each link
         /// (once what the new link queued has run) and every few seconds during the field of view check (FovCheckPlan): the menu's diagonal in inches (10425)
         /// and its range (10424), the size factor (10397) and the distance in metres (10400). Each nil until a plain
-        /// answer on this link (plainFloat, plainRange), when refused, on a new link and with no link. Nothing the app
-        /// draws uses them yet; sizeFactor above stays Steady mode's own.
+        /// answer on this link (plainFloat, plainRange), when refused, on a new link and with no link. sizeFactor above
+        /// stays Steady mode's own. Build 40: the diagonal, size factor and distance are also read every few seconds
+        /// outside the check (keepPictureRead), and the app draws the Space's field of view from the size factor
+        /// (GlassesOptics.monitorFovYDeg).
         public var oneDiagonalInches: Double?
         public var oneDiagonalMin: Double?
         public var oneDiagonalMax: Double?
         public var oneSize: Double?
         public var oneDistance: Double?
+        /// Build 40: the reference diagonal (the screen at size factor 1.00 and 4 m) derived from those readings on this
+        /// link, the best kept (GlassesOptics.monitorReference(keeping:pending:new:)): the height limit of the field of
+        /// view. nil until the diagonal, size factor and distance have been read together, on a new link and with no link.
+        public var oneReference: GlassesOptics.MonitorReference?
+        /// Build 40, review: a reference from the last read that disagreed with the kept one, waiting for the next read
+        /// to confirm it (GlassesOptics.monitorReference(keeping:pending:new:)); nil when none, on a new link, with no link.
+        var oneReferencePending: GlassesOptics.MonitorReference?
+        /// Build 40: reads of the glasses' picture that got the size factor (10397) answered so far by this control (the
+        /// first on each link, the check's and keepPictureRead's), on every link: never counted back, not even on a new
+        /// link. The app waits for it to pass the number readPictureSoon gave before it believes the size factor is the
+        /// new screen mode's (SpaceFov.decide's fresh). Build 40, review: the state goes to the app at each count
+        /// (PictureReadBook.passEnds), and only passes that got 10397 answered count.
+        public var pictureReads = 0
+        /// Build 40, third review: the size factor (10397) refused on this link (or answered with no number): nothing
+        /// will read it, so the Space's field of view goes to the published figure rather than holding the last
+        /// measured angle for the whole link (SpaceFov.decide's sizeRefused). False on a new link.
+        public var oneSizeRefused = false
         public init() {}
 
         /// Build 39: the glasses' own picture, as not known (a new link, or none).
@@ -61,10 +85,15 @@ public final class SettingsControl: @unchecked Sendable {
             oneDiagonalMax = nil
             oneSize = nil
             oneDistance = nil
+            oneReference = nil
+            oneReferencePending = nil
+            stereoRead = nil
+            oneSizeRefused = false
         }
 
         var pictureKnown: Bool {
             oneDiagonalInches != nil || oneDiagonalMin != nil || oneDiagonalMax != nil || oneSize != nil || oneDistance != nil
+                || oneReference != nil
         }
     }
 
@@ -297,12 +326,15 @@ public final class SettingsControl: @unchecked Sendable {
     /// When the check's reads last ended, and for which run (settings thread): a new run reads at once.
     private var lastFovReadAt = Date.distantPast
     private var fovReadRun = 0
-    /// Build 39 (settings thread): the check's reads given up on this link, refused or twice unanswered, so a pair that
-    /// doesn't know one isn't asked every 3 s (each unanswered read waits 3 s), and how often each went unanswered.
-    private var fovGaveUp = Set<Int>()
-    private var fovSilent = [Int: Int]()
+    /// Build 39: the check's reads given up on this link, refused or twice unanswered, so a pair that doesn't know one
+    /// isn't asked every 3 s (each unanswered read waits 3 s). Build 40: keepPictureRead's rules beside them, the passes
+    /// and their count (State.pictureReads) and the app's ask for one soon (readPictureSoon). Build 40, review: kept in a
+    /// PictureReadBook (jobsLock, as readPictureSoon comes from the app's thread), which the unit tests check.
+    private var pictureBook = PictureReadBook()
     /// Build 39 (settings thread): the control link (State.linksOpened) the glasses' own picture was last read on.
     private var pictureReadOnLink = 0
+    /// Build 40 (settings thread): when keepPictureRead's reads last ended.
+    private var lastPictureKeepAt = Date.distantPast
     /// The app has the test's record on the glasses' screen now (jobsLock): scene mode 1 needs it.
     private var testRecordShown = false
     /// A 0 with no answer was already counted on this link.
@@ -493,6 +525,8 @@ public final class SettingsControl: @unchecked Sendable {
                 }
                 if watchDue { watchAnchorAndUltrawide() }
                 if fovReadDue { readForFovCheck() }
+                // Build 40: the size factor, diagonal, distance, Ultrawide and 3D kept current for the Space's field of view.
+                if pictureKeepDue { keepPictureRead() }
                 Thread.sleep(forTimeInterval: 0.25)
                 continue
             }
@@ -538,8 +572,7 @@ public final class SettingsControl: @unchecked Sendable {
         // picture, and the field of view check's reads start afresh.
         state.oneSpaceMode = nil
         state.forgetPicture()
-        fovGaveUp = []
-        fovSilent = [:]
+        withPictureBook { $0.newLink() }
         sizeUnanswered = false
         sizeSilent = 0
         plog("settings: control link open via \(l.via)")
@@ -611,7 +644,11 @@ public final class SettingsControl: @unchecked Sendable {
     private func read() -> State {
         guard let l = link else { return state }
         state.link = !l.closed
-        state.stereo = l.get(ControlWire.stereoGet)?.flag
+        let stereo: ControlWire.Answer? = l.get(ControlWire.stereoGet)
+        state.stereo = stereo?.flag
+        // Build 40, review: stereo above keeps its meaning for Steady mode and the rest (a refusal reads 0); the Space's
+        // field of view takes only a plain reading.
+        if let a = stereo { state.stereoRead = Self.stereoReading(a) }
         state.anchor = l.get(ControlWire.anchorGet)?.flag
         if glasses.managed || steadyUsed { readSize(l) }
         // Ultrawide is read last: when it says on, the size range read beside it is already Ultrawide's own.
@@ -698,6 +735,8 @@ public final class SettingsControl: @unchecked Sendable {
         calibrationLock.lock()
         calibration = cal
         calibrationLock.unlock()
+        // Build 40: the app reads the displays' fx from it for the Space's field of view, on a state it is sent.
+        publish()
     }
 
     /// Build 29: the factory calibration read on a link in this run of the app, nil until one has been.
@@ -1861,14 +1900,24 @@ extension SettingsControl {
         // Review, build 39: not after a quit's restore (reads only, but nothing more is wanted then).
         guard glasses.family == .one, !leaving, pictureReadOnLink != state.linksOpened, let l = link, !l.closed else { return }
         pictureReadOnLink = state.linksOpened
-        readPicture(l)
+        withPictureBook { $0.passBegins(keep: false) }
+        let sizeAnswered = readPicture(l)
+        state.pictureReads = withPictureBook { book in
+            if sizeAnswered { book.sizeAnswered() }
+            _ = book.passEnds()
+            return book.reads
+        }
+        // Build 40: keepPictureRead's next reads come FovCheckPlan.readEveryS after these, not straight after.
+        lastPictureKeepAt = Date()
         publish()
     }
 
     /// Build 39, read only: the glasses' own picture as their menu sets it, the menu's diagonal (10425) and its range
     /// (10424), the size factor (10397) and the distance (10400), kept in the state and logged in one line. Nothing is
-    /// set. 10425 and 10424 are new to this app, so they wait 1.5 s at most for an answer, not the usual 3.
-    func readPicture(_ l: ControlLink) {
+    /// set. 10425 and 10424 are new to this app, so they wait 1.5 s at most for an answer, not the usual 3. Build 40:
+    /// whether the size factor was answered (State.pictureReads).
+    @discardableResult
+    func readPicture(_ l: ControlLink) -> Bool {
         let diagonal: ControlWire.Answer? = l.get(ControlWire.diagonalInchesGet, wait: 1.5)
         let range: ControlWire.Answer? = l.closed ? nil : l.get(ControlWire.diagonalRangeGet, wait: 1.5)
         let size: ControlWire.Answer? = l.closed ? nil : l.get(ControlWire.sizeGet)
@@ -1879,9 +1928,13 @@ extension SettingsControl {
         state.oneDiagonalMax = r?.max
         state.oneSize = Self.plainFloat(size)
         state.oneDistance = Self.plainFloat(distance)
-        // The check's reads don't ask again what this link refused.
+        _ = noteReference(read: Self.allPlain(diagonal, size, distance))
+        // The check's reads don't ask again what this link refused. Build 40: nor keepPictureRead's (PictureReadBook).
         for (type, a) in [(ControlWire.diagonalInchesGet, diagonal), (ControlWire.sizeGet, size), (ControlWire.distanceGet, distance)] {
-            if let a, a.result != 0 { fovGaveUp.insert(type) }
+            if let a, Self.pictureRefusal(type, a) {
+                withPictureBook { $0.refuse(type) }
+                if type == ControlWire.sizeGet { state.oneSizeRefused = true }
+            }
         }
         let rangeText: String
         if let range, range.result != 0 {
@@ -1896,6 +1949,7 @@ extension SettingsControl {
         let distanceText: String = Self.pictureText(distance, state.oneDistance, { String(format: "%.1f m", $0) })
         plog("settings: the glasses' picture (read only): diagonal \(diagonalText) (10425), range \(rangeText) (10424), "
              + "size factor \(sizeText) (10397), distance \(distanceText) (10400)")
+        return size != nil
     }
 
     /// Build 39: the field of view check is starting: the glasses' own picture is read every few seconds from now on,
@@ -1964,7 +2018,9 @@ extension SettingsControl {
     /// (10425), the size factor (10397), the distance (10400), the space mode (10421), Ultrawide (10277) and 3D (10273),
     /// into the state; the app logs each change (FovCheckLog). A read refused, or twice unanswered, on this link isn't
     /// asked again on it. An unanswered read leaves the value as it was; a refusal or an answer of another shape
-    /// makes it not known.
+    /// makes it not known. Build 40: a float answered in another shape is given up as a refusal is (pictureRefusal),
+    /// a refusal here stops keepPictureRead's reads of it too, and a pass that got the size factor answered counts in
+    /// State.pictureReads, as keepPictureRead's do.
     private func readForFovCheck() {
         // From when the reads end, as the watch: glasses slow to answer are not read again at once.
         jobsLock.lock()
@@ -1978,40 +2034,215 @@ extension SettingsControl {
         /// The answer, or nil when skipped or unanswered.
         func ask(_ type: Int) -> ControlWire.Answer? {
             // A check that ended mid-pass reads no more, so its log's off (queued behind this) goes out promptly.
-            jobsLock.lock()
-            let current = fovWatching && fovRun == run
-            jobsLock.unlock()
-            guard current, !fovGaveUp.contains(type), !l.closed else { return nil }
-            guard let a = l.get(type) else {
-                let n = (fovSilent[type] ?? 0) + 1
-                fovSilent[type] = n
-                if n >= 2 {
-                    fovGaveUp.insert(type)
-                    plog("settings: fov check: \(type) unanswered twice; not asked again on this link")
-                }
-                return nil
+            askPicture(l, type, by: .check) {
+                self.jobsLock.lock(); defer { self.jobsLock.unlock() }
+                return self.fovWatching && self.fovRun == run
             }
-            fovSilent[type] = 0
-            if a.result != 0 {
-                fovGaveUp.insert(type)
-                plog("settings: fov check: \(type) refused (result \(a.result)); not asked again on this link")
-            }
-            return a
         }
-        var changed = false
-        func update(_ value: inout Double?, _ new: Double?) {
-            if new != value { value = new; changed = true }
-        }
-        if let a = ask(ControlWire.diagonalInchesGet) { update(&state.oneDiagonalInches, Self.plainFloat(a)) }
-        if let a = ask(ControlWire.sizeGet) { update(&state.oneSize, Self.plainFloat(a)) }
-        if let a = ask(ControlWire.distanceGet) { update(&state.oneDistance, Self.plainFloat(a)) }
+        // Build 40: a reading of the size factor here counts as keepPictureRead's would (State.pictureReads).
+        withPictureBook { $0.passBegins(keep: false) }
+        let values = readPictureValues(ask)
+        var changed = values.changed
         if let a = ask(ControlWire.spaceModeGet) {
             let mode = Self.spaceMode(a)
             if mode != state.oneSpaceMode { state.oneSpaceMode = mode; changed = true }
         }
         // Ultrawide and 3D as read() takes them, but only from an answer with result 0.
+        if readFlags(ask) { changed = true }
+        if picturePassEnds() { changed = true }
+        if changed { publish() }
+    }
+
+    /// Build 40: Ultrawide (10277) and 3D (10273) read with [ask] into the state as the check has read them since build
+    /// 39 (read() takes them the same way, but only from an answer with result 0 here), and 3D's plain reading
+    /// (State.stereoRead, build 40 review); whether any changed.
+    private func readFlags(_ ask: (Int) -> ControlWire.Answer?) -> Bool {
+        var changed = false
         if let a = ask(ControlWire.ultrawideGet), a.result == 0, a.flag != state.ultrawide { state.ultrawide = a.flag; changed = true }
-        if let a = ask(ControlWire.stereoGet), a.result == 0, a.flag != state.stereo { state.stereo = a.flag; changed = true }
+        if let a = ask(ControlWire.stereoGet) {
+            if a.result == 0, a.flag != state.stereo { state.stereo = a.flag; changed = true }
+            let plain = Self.stereoReading(a)
+            if plain != state.stereoRead { state.stereoRead = plain; changed = true }
+        }
+        return changed
+    }
+
+    /// Build 40, review: the glasses' 3D (10273) for State.stereoRead: its flag from an answer with result 0 and the
+    /// usual shape, else nil (a refusal, or an answer of another shape, which read() would take as 0).
+    static func stereoReading(_ a: ControlWire.Answer) -> Int? {
+        a.result == 0 && a.shaped ? a.flag : nil
+    }
+
+    /// Build 40: [body] on the picture reads' bookkeeping, under jobsLock. Never with a read under way: [body] only
+    /// notes and decides.
+    @discardableResult
+    private func withPictureBook<T>(_ body: (inout PictureReadBook) -> T) -> T {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        return body(&pictureBook)
+    }
+
+    /// Build 40: an answer to a read of the glasses' picture that gives up [type] for the link
+    /// (PictureReadBook.refusal): a refusal, or for the floats an answer of another shape.
+    static func pictureRefusal(_ type: Int, _ a: ControlWire.Answer) -> Bool { PictureReadBook.refusal(type, a) }
+
+    /// Build 40: the wait for each read of keepPictureRead's: 10425 1.5 s, as readPicture gives it (new to this app;
+    /// build 40, review: a pass waits out one silence at most), the rest the usual 3.
+    static func keepWait(_ type: Int) -> Double { type == ControlWire.diagonalInchesGet ? 1.5 : 3 }
+
+    /// Build 39, the field of view check's give-up rules; build 40, keepPictureRead's too (PictureReadBook): one read of
+    /// [type] on [l] by [reader] while [still] says it is wanted; nil when skipped or unanswered. A read refused on this
+    /// link isn't asked again on it by either. Unanswered: the check gives it up for the link the second time, as in
+    /// build 39 (it runs 60 s); keepPictureRead's pass stops there (build 40, review), the read is asked again
+    /// PictureReadBook.retryS later at the soonest (the value read before stays meanwhile), and 10425 and 10400 are
+    /// given up for the link the third time in a row. An answer clears both readers' counts.
+    private func askPicture(_ l: ControlLink, _ type: Int, by reader: PictureReadBook.Reader,
+                            still: () -> Bool) -> ControlWire.Answer? {
+        guard still(), !l.closed, withPictureBook({ $0.mayAsk(type, by: reader, now: Date()) }) else { return nil }
+        let who = reader == .check ? "fov check" : "the glasses' picture"
+        let a: ControlWire.Answer? = reader == .keep ? l.get(type, wait: Self.keepWait(type)) : l.get(type)
+        let closed = l.closed
+        let events = withPictureBook { $0.note(type, a, by: reader, now: Date()) }
+        for e in events {
+            switch e {
+            case .unanswered:
+                // Said once a run of silences, not at each retry of it; not for a link that has just gone.
+                if !closed {
+                    plog("settings: \(who): \(type) unanswered; asked again every \(Int(PictureReadBook.retryS)) s until it "
+                         + "answers, the value read before kept meanwhile")
+                }
+            case .gaveUp(let n):
+                plog("settings: \(who): \(type) unanswered \(n == 2 ? "twice" : "\(n) times in a row"); not asked again on this link")
+            case .answersAgain:
+                plog("settings: \(who): \(type) answers again")
+            case .refused(let result):
+                if type == ControlWire.sizeGet { state.oneSizeRefused = true }
+                plog("settings: \(who): \(type) refused (result \(result)); not asked again on this link")
+            case .otherShape:
+                if type == ControlWire.sizeGet { state.oneSizeRefused = true }
+                plog("settings: \(who): \(type) answered in another shape (no number in it); not asked again on this link")
+            }
+        }
+        return a
+    }
+
+    /// Build 40: the menu's diagonal (10425), the size factor (10397) and the distance (10400) read with [ask] into the
+    /// state, then the reference derived from them (noteReference); whether any of it changed, and whether the size
+    /// factor was answered. An unanswered read leaves the value as it was; a refusal or an answer of another shape
+    /// makes it not known. Build 40, review: a keepPictureRead pass stops at its first silence (askPicture), so what
+    /// follows it is not asked (nil, as skipped).
+    private func readPictureValues(_ ask: (Int) -> ControlWire.Answer?) -> (changed: Bool, sizeAnswered: Bool) {
+        var changed = false
+        func update(_ value: inout Double?, _ new: Double?) {
+            if new != value { value = new; changed = true }
+        }
+        // Build 40, review: the size factor first, as it carries the angle: a keep pass stops at its first silence,
+        // so a silent diagonal no longer delays the reading the app waits for after a screen change.
+        let size = ask(ControlWire.sizeGet)
+        if let a = size { update(&state.oneSize, Self.plainFloat(a)) }
+        let diagonal = ask(ControlWire.diagonalInchesGet)
+        if let a = diagonal { update(&state.oneDiagonalInches, Self.plainFloat(a)) }
+        let distance = ask(ControlWire.distanceGet)
+        if let a = distance { update(&state.oneDistance, Self.plainFloat(a)) }
+        // Build 40, third review: a reference only from a read that answered all three plainly. A pass that answered
+        // fewer (it stops at its first silence; a read backed off or given up isn't asked) would derive one from the
+        // values an earlier pass left, and two such passes agree with each other, confirming a stale reference.
+        if noteReference(read: Self.allPlain(diagonal, size, distance)) { changed = true }
+        return (changed, size != nil)
+    }
+
+    /// Build 40 (settings thread): a read of the glasses' picture has ended; whether it counted (got the size factor
+    /// answered: State.pictureReads one more), when the state has to go to the app (build 40, review: at every count,
+    /// at most every few seconds, so the app waiting for a reading after a screen change never misses it).
+    private func picturePassEnds() -> Bool {
+        let (counted, reads) = withPictureBook { book in (book.passEnds(), book.reads) }
+        state.pictureReads = reads
+        return counted
+    }
+
+    /// Build 40, thread safe, read only: the app asks for the glasses' picture (with Ultrawide and 3D) to be read at the
+    /// settings thread's next idle turn, not up to FovCheckPlan.readEveryS later, after the glasses' screen changed (the
+    /// size factor belongs to each mode: 2D at 1 m reads 3.80, 3D 1.00). Only when keepPictureRead may read
+    /// (pictureKeepWanted; the check's own reads count too), and with its rules (a read refused, given up or waiting out
+    /// its silence is not asked). The number State.pictureReads has to pass for a reading begun after this: one more
+    /// when a read is under way now, as its size factor may be from before the change.
+    public func readPictureSoon() -> Int {
+        withPictureBook { $0.readSoon() }
+    }
+
+    /// Build 40, third review: the menu's diagonal, the size factor and the distance all answered in this read, each
+    /// with a plain number (noteReference's read).
+    static func allPlain(_ diagonal: ControlWire.Answer?, _ size: ControlWire.Answer?, _ distance: ControlWire.Answer?) -> Bool {
+        plainFloat(diagonal) != nil && plainFloat(size) != nil && plainFloat(distance) != nil
+    }
+
+    /// Build 40: the reference diagonal from the state's readings now, kept or replaced as
+    /// GlassesOptics.monitorReference(keeping:pending:new:) says, logged when it changes; whether it changed. Build 40,
+    /// review: only after a read that got one of the three answered ([read]): a pass that got none of them would give
+    /// the last pass's values again, and count as a second reading confirming a disagreeing one.
+    private func noteReference(read: Bool) -> Bool {
+        guard read else { return false }
+        let new = GlassesOptics.monitorReference(inches: state.oneDiagonalInches, sizeFactor: state.oneSize,
+                                                 distance: state.oneDistance)
+        let (next, pending) = GlassesOptics.monitorReference(keeping: state.oneReference,
+                                                             pending: state.oneReferencePending, new: new)
+        if pending != state.oneReferencePending, let p = pending {
+            plog(String(format: "settings: the glasses' reference screen read as %.1f in (from %.0f in at size factor %.2f and "
+                        + "%.1f m), against %.1f in kept: kept until the next read agrees", p.inches, p.readInches,
+                        state.oneSize ?? 0, state.oneDistance ?? 0, state.oneReference?.inches ?? 0))
+        }
+        state.oneReferencePending = pending
+        guard next != state.oneReference else { return false }
+        state.oneReference = next
+        if let r = next {
+            plog(String(format: "settings: the glasses' reference screen (size factor 1.00 at 4 m): %.1f in, from %.0f in "
+                        + "at size factor %.2f and %.1f m", r.inches, r.readInches, state.oneSize ?? 0, state.oneDistance ?? 0))
+        }
+        return true
+    }
+
+    /// Build 40: whether keepPictureRead may read now: the One family, not quitting, the host render test (or live
+    /// host render) not holding the settings, and the field of view check not running (it reads these itself).
+    private var pictureKeepWanted: Bool {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        // Build 40, third review: and no job queued: a keep pass gives way between reads to the wearer's 3D or 2D,
+        // Steady and host render steps rather than holding them for its reads (a silence waits up to 3 s).
+        return glasses.family == .one && !leaving && !testLive && !fovWatching && jobs.isEmpty
+    }
+
+    /// Build 40: keepPictureRead is due: wanted, this link's first read of the picture done (readPictureIfDue), and
+    /// FovCheckPlan.readEveryS since these reads and the check's last ended, or at once when the app asked for it
+    /// (readPictureSoon; PictureReadBook.keepDue).
+    private var pictureKeepDue: Bool {
+        guard pictureKeepWanted, pictureReadOnLink == state.linksOpened, let l = link, !l.closed else { return false }
+        let (last, check) = (lastPictureKeepAt, lastFovReadAt)
+        return withPictureBook { $0.keepDue(now: Date(), lastKeepAt: last, lastCheckAt: check, every: FovCheckPlan.readEveryS) }
+    }
+
+    /// Build 40, read only, every FovCheckPlan.readEveryS on a One family link outside the field of view check (at
+    /// once when the app asks: readPictureSoon): the menu's diagonal (10425), the size factor (10397), the distance
+    /// (10400), Ultrawide (10277) and 3D (10273), so the Space's field of view follows the size the wearer sets in the
+    /// glasses' menu, and the mode the size factor belongs to is known. askPicture's rules: a read refused isn't asked
+    /// again on the link, an unanswered one not for PictureReadBook.retryS (10425 and 10400 given up for the link the
+    /// third time in a row), and the pass stops at its first silence. Nothing is set, and the state goes to the app
+    /// only when a value changed or the pass counted (State.pictureReads). Not begun, and stopped between reads, while
+    /// the host render test or live host render holds the settings, while the check runs, or once quitting.
+    private func keepPictureRead() {
+        // From when the reads end, as the watch: glasses slow to answer are not read again at once.
+        defer { lastPictureKeepAt = Date() }
+        guard let l = link, !l.closed else { return }
+        let ask: (Int) -> ControlWire.Answer? = { self.askPicture(l, $0, by: .keep) { self.pictureKeepWanted } }
+        let wasSoon = withPictureBook { book -> Bool in
+            let s = book.soon
+            book.passBegins(keep: true)
+            return s
+        }
+        let values = readPictureValues(ask)
+        var changed = values.changed
+        if readFlags(ask) { changed = true }
+        let counted = picturePassEnds()
+        if counted { changed = true }
+        // Build 40, fourth review: cut short by a queued job before it counted: the app's ask stands again.
+        if wasSoon, !counted, !pictureKeepWanted { withPictureBook { $0.passGaveWay() } }
         if changed { publish() }
     }
 }

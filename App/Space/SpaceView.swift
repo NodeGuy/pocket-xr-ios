@@ -12,7 +12,11 @@ import UIKit
 /// window, and the front (dock, pointer, notices) are separate replicators, drawn in that order.
 final class SpaceView: UIView {
     /// The glasses' vertical field of view; the phone's preview uses the same so it shows what the glasses would.
-    var fovYDeg = GlassesOptics.auraFovYDeg
+    /// Build 40: it follows the glasses' size factor now (SpaceController.useGlassesFov), so it can change while the Space
+    /// is shown: the far wallpaper's eye offset, set in layoutSubviews from it, is set again.
+    var fovYDeg = GlassesOptics.auraFovYDeg {
+        didSet { if fovYDeg != oldValue { setNeedsLayout() } }
+    }
 
     /// The vertical field the Space is drawn with: in host render the One's real one (the record must say what was
     /// drawn, and the glasses place the picture by it), else fovYDeg.

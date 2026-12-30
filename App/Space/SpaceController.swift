@@ -97,7 +97,17 @@ final class SpaceController: ObservableObject {
         if space.windows.isEmpty { openLauncher() }
         TapReader.shared.onTaps = { [weak self] n in self?.glassesTapped(n) }
         applyTracking()
+        // Build 40, review: the last measured field of view from an earlier launch, held until this launch's first reading.
+        fovDecision = Self.savedFovDecision()
+        fovDecisionSaved = fovDecision
+        // Build 40: the Space's field of view depends on the glasses' screen size (3D side by side or 2D), so a new
+        // screen mode sets it again (useGlassesFov), as it does for host render (HostRenderLive).
+        screenModeWatch = NotificationCenter.default.addObserver(forName: UIScreen.modeDidChangeNotification, object: nil,
+                                                                 queue: .main) { _ in
+            MainActor.assumeIsolated { SpaceController.shared.useGlassesFov() }
+        }
     }
+    private var screenModeWatch: NSObjectProtocol?
 
     /// Settings that live outside the controller: taps, the window limit and the wallpaper.
     private func applyTracking() {
@@ -723,12 +733,140 @@ final class SpaceController: ObservableObject {
         HostRenderLive.shared.update()
     }
 
-    /// The Space's field of view for the glasses picked (GlassesChoice.fovYDeg), logged when it changes.
+    /// The Space's field of view for the glasses picked (SpaceFov.decide), set and logged when it changes by 0.05
+    /// degrees or more. Build 40: called again whenever the glasses' settings state comes (GlassesControl), the screen
+    /// mode changes, the glasses' screen comes or goes, or the pick changes. The phone's preview and Desktop mode's points
+    /// per degree read the same view.fovYDeg; host render's records keep their own (SpaceView.drawFovYDeg), and PC VR has
+    /// its own projection.
+    ///
+    /// Build 40: a change of the glasses' screen size (its mode, the scene coming, the screen picked in Settings), seen
+    /// here whichever of those called, asks for the glasses' picture to be read at once (GlassesControl.readPictureSoon),
+    /// and until a reading begun after it has come (State.pictureReads past the number given) the decision isn't fresh:
+    /// the size factor in hand may be the other mode's (2D at 1 m reads 3.80, 3D 1.00), so the last angle is held.
+    ///
+    /// Build 40, review: the last measured decision is kept between launches (fovDecisionKey) and this launch starts
+    /// from it, so Desktop mode and the Space don't open at the published figure and jump to the measured angle; the
+    /// first glasses screen is a screen change, so it is held until the first reading. The glasses' 3D reading
+    /// (State.stereoRead, never a refusal) that still disagrees with the screen two readings after the change is
+    /// overruled by the screen's shape (SpaceFov.stereoForDecide). In Desktop mode a new angle scales the windows in
+    /// place (scaleDesktopForFov), not laid out again.
     func useGlassesFov() {
-        let fov = GlassesChoice.fovYDeg
-        guard view.fovYDeg != fov else { return }
-        view.fovYDeg = fov
-        AppLog.line(String(format: "space: field of view %.1f deg tall, for the %@", fov, GlassesChoice.model))
+        let glasses = GlassesControl.shared
+        let st = glasses.state
+        let screen = Self.glassesScreen()
+        let screenChanged = screen != fovScreen
+        if screenChanged {
+            fovScreen = screen
+            fovStereoOverruledSaid = false
+            // No screen: nothing to wait for (decide holds the last measured angle for the preview). With no control yet,
+            // the next control's first reading ends the wait (SpaceFov.readingsSinceChange).
+            fovChange = nil
+            if screen != nil {
+                fovChange = (glasses.controlRun, glasses.readPictureSoon() ?? st.pictureReads)
+                fovScreenSeen = true
+            }
+        }
+        // Build 40, third review: the glasses' 3D reading changing between 3D and 2D counts as a change too (the app's
+        // own 3D or 2D ask is read back before iOS changes the screen), so the hold while the two disagree, and the
+        // count before it is overruled, start from it rather than from an older screen change.
+        if let sr = st.stereoRead, let was = fovStereoSeen, sr != was, screen != nil {
+            fovChange = (glasses.controlRun, glasses.readPictureSoon() ?? st.pictureReads)
+            fovStereoOverruledSaid = false
+        }
+        if let sr = st.stereoRead { fovStereoSeen = sr }
+        let since = fovChange.map {
+            SpaceFov.readingsSinceChange(changeRun: $0.run, changeReads: $0.reads, run: glasses.controlRun, reads: st.pictureReads)
+        } ?? 0
+        let (stereo, overruled) = SpaceFov.stereoForDecide(stereo: st.stereoRead, screen: screen, readingsSinceChange: since)
+        let model = GlassesChoice.model
+        let out = SpaceFov.decide(pick: model, oneFamily: GlassesChoice.oneFamily.contains(model),
+                                  publishedDeg: GlassesChoice.fovYDeg, oneSize: st.oneSize, ultrawide: st.ultrawide,
+                                  screen: screen, fx: glasses.factoryCalibration?.displayFx,
+                                  referenceInches: SpaceFov.referenceInches(kept: st.oneReference,
+                                                                            diagonal: st.oneDiagonalInches,
+                                                                            sizeFactor: st.oneSize, distance: st.oneDistance),
+                                  stereo: stereo, previous: fovDecision, fresh: fovChange == nil || since >= 1,
+                                  sizeRefused: st.oneSizeRefused)
+        if overruled, out.measured, !fovStereoOverruledSaid, let screen {
+            fovStereoOverruledSaid = true
+            AppLog.line("space: field of view: the glasses still read \(st.stereoRead == 1 ? "3D" : "2D") \(since) readings after "
+                        + "the screen became \(screen.width)x\(screen.height); going by the screen's shape")
+        }
+        // The decision kept from the last launch stays the one to hold until this launch's first glasses screen: a call
+        // before it (a settings state, the pick) would otherwise drop it as "no glasses screen".
+        if fovScreenSeen { fovDecision = out.decision }
+        if out.decision.measured, out.decision != fovDecisionSaved, let data = try? JSONEncoder().encode(out.decision) {
+            UserDefaults.standard.set(data, forKey: Self.fovDecisionKey)
+            fovDecisionSaved = out.decision
+        }
+        guard abs(view.fovYDeg - out.deg) >= 0.05 else { return }
+        let desktopBefore = desktopHalfDeg
+        // Not with a new screen in the same call (its size moves the desktop too, which followDesktopSize lays out
+        // again), nor from the view's starting angle: Desktop mode brought back at launch keeps the windows where they
+        // were left, laid out for the last launch's angle, not for that one.
+        let scale = fovSetHere && !screenChanged
+        view.fovYDeg = out.deg
+        fovSetHere = true
+        AppLog.line(String(format: "space: field of view %.1f deg tall", out.deg) + out.log)
+        if scale { scaleDesktopForFov(from: desktopBefore) }
+    }
+
+    /// Build 40: the last field of view decided (SpaceFov.decide's previous: what a new control link or a screen change
+    /// holds), the glasses' screen it last saw, and, at the last change of that screen, the settings control
+    /// (controlRun) and the count of readings (State.pictureReads) the readings after it are counted from. Build 40,
+    /// review: whether the overruled 3D reading was logged since that change, whether a glasses screen has been seen
+    /// this launch, and the measured decision last kept between launches (fovDecisionKey).
+    private var fovDecision: SpaceFov.Decision?
+    private var fovScreen: SpaceFov.Screen?
+    private var fovChange: (run: Int, reads: Int)?
+    private var fovStereoOverruledSaid = false
+    /// Build 40, third review: the glasses' last 3D reading seen (State.stereoRead), for a change between 3D and 2D.
+    private var fovStereoSeen: Int?
+    private var fovScreenSeen = false
+    private var fovDecisionSaved: SpaceFov.Decision?
+    /// Build 40, review: view.fovYDeg has been set here this launch (until then it is SpaceView's starting value).
+    private var fovSetHere = false
+    private static let fovDecisionKey = "space.fovDecision.v1"
+
+    /// Build 40, review: the measured decision kept from an earlier launch, for this launch's pick (SpaceFov.saved).
+    private static func savedFovDecision() -> SpaceFov.Decision? {
+        guard let data = UserDefaults.standard.data(forKey: fovDecisionKey) else { return nil }
+        return SpaceFov.saved(try? JSONDecoder().decode(SpaceFov.Decision.self, from: data), pick: GlassesChoice.model)
+    }
+
+    /// Build 40, review: the glasses' field of view changed in Desktop mode (useGlassesFov), from desktop half sizes
+    /// [old]. The desktop's size in degrees follows the angle, and before this followDesktopSize laid it out again
+    /// (the grid saved at the last Desktop exit put back, throwing away this session's moves, or tiled afresh). Now the
+    /// web windows and PC screens are scaled in place by the new half sizes over those they were laid out for
+    /// (desktopFov): yaw by the width's, pitch and width by the height's, so the arrangement keeps its shape (in
+    /// Desktop mode the view's degrees are linear in the angle, the dock's room too). Then every window is kept on the
+    /// screen, as a layout does (keepAllOnDesktop, which notes the new size). Only in Desktop mode, not locked, and
+    /// only when nothing else moved the desktop since it was last laid out; otherwise followDesktopSize as before.
+    private func scaleDesktopForFov(from old: (Double, Double)) {
+        guard desktop, !space.locked, let f = desktopFov, f.0 > 0, f.1 > 0, abs(f.0 - old.0) <= 0.5,
+              abs(f.1 - old.1) <= 0.5 else { return }
+        let (hx, hy) = desktopHalfDeg
+        let kx = hx / f.0, ky = hy / f.1
+        guard kx.isFinite, ky.isFinite, kx > 0, ky > 0 else { return }
+        var n = 0
+        for i in space.windows.indices where Self.laidOut(space.windows[i]) {
+            space.windows[i].yawDeg *= kx
+            space.windows[i].pitchDeg *= ky
+            // The pinned desktop's width is capped (75 degrees), so kx can fall below ky: widths by the smaller, so
+            // windows don't grow into each other.
+            space.windows[i].widthDeg *= min(kx, ky)
+            n += 1
+        }
+        keepAllOnDesktop()
+        AppLog.line(String(format: "space: Desktop screen now %.1f by %.1f degrees (was %.1f by %.1f), the glasses' field of view "
+                           + "changed: %ld windows scaled in place", 2 * hx, 2 * hy, 2 * f.0, 2 * f.1, n))
+        changed()
+    }
+
+    /// Build 40: the glasses' screen as iOS has it now, pixels; nil with none (or no size).
+    private static func glassesScreen() -> SpaceFov.Screen? {
+        guard let size = GlassesSceneDelegate.screen?.currentMode?.size, size.width >= 1, size.height >= 1 else { return nil }
+        return SpaceFov.Screen(width: Int(size.width), height: Int(size.height))
     }
 
     func setFollow(_ on: Bool) {
@@ -935,7 +1073,10 @@ final class SpaceController: ObservableObject {
 
     /// 18 Dec 2026, Mike's build 19 log: Steady to Desktop tiled for the 3840 wide Ultrawide screen (135 degrees), and
     /// 4 s later the glasses went back to 1920 (67.6 degrees), so the windows spilled out of the desktop's screen until
-    /// Desktop was turned off and on. A desktop that changes size is laid out again.
+    /// Desktop was turned off and on. A desktop that changes size is laid out again. Build 40, review: not for a change
+    /// of the glasses' field of view alone (the size factor read from the glasses), which useGlassesFov scales in place
+    /// (scaleDesktopForFov) and notes in desktopFov first, so this session's moves stay; a new screen, the pinned
+    /// toggle or entering Desktop mode still come here.
     private func followDesktopSize() {
         guard desktop else { desktopFov = nil; return }
         let (hx, hy) = desktopHalfDeg
