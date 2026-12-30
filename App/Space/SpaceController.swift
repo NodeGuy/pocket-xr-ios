@@ -275,13 +275,19 @@ final class SpaceController: ObservableObject {
     /// The head for the wallpaper (Android 1.6.41): the recentre's tilt taken back off, so its horizon stays level with
     /// the room's however straight ahead was set.
     var wallpaperHead: Quat {
-        // Build 25, the roll left out: the wallpaper's own roll (against the level room) is the one left out, from the
-        // real pose, so its horizon stays square to the display as the windows do.
-        if let real = headWithRoll { return PoseTiming.withoutRoll((Probe.shared.recentreTilt() * real).normalized) }
+        // Build 25, the roll left out of the poses too: the wallpaper's own roll (against the level room) is the one
+        // left out, from the real pose, so its horizon stays square to the display as the windows do.
+        // Build 26, the roll by the glasses' warp: not this. The glasses turn the whole picture from the drawn pose to
+        // the real one, so the wallpaper is drawn from the drawn pose as the windows are (the line below), or its
+        // horizon would come out tilted wherever straight ahead was set off the level.
+        if let real = headWithRoll, HostRenderTest.shared.timing.noRoll {
+            return PoseTiming.withoutRoll((Probe.shared.recentreTilt() * real).normalized)
+        }
         return headTracked ? (Probe.shared.recentreTilt() * head).normalized : head
     }
 
-    /// The host render test with the roll left out (build 25): this frame's pose before its roll was taken out; else nil.
+    /// The host render test with the roll left out of the drawing (build 25's "left out", build 26's "the glasses turn
+    /// it"): this frame's pose before its roll was taken out; else nil.
     private var headWithRoll: Quat?
 
     /// The view's direction (yaw, pitch).

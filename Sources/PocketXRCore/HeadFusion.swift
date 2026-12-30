@@ -131,13 +131,17 @@ public final class HeadFusion: @unchecked Sendable {
     /// one go at most; 0 (or anything not a positive number) follows it at any speed, as always.
     ///
     /// Why: the sensor sits in front of the neck, so a quick turn pushes it sideways and inwards by a few m/s2. That
-    /// passes the magnitude check (it changes the reading's length by a few percent only) and reads as a lean of 10 to
-    /// 25 degrees, which kp pulls the tilt towards for as long as it lasts: a degree or more a turn, let go again over
-    /// the next seconds. The glasses under host render turn the picture by their own gyro and take our poses in steps,
-    /// so a pose that wanders from the gyro through a turn shows as the scene tilting in a step as the turn ends.
+    /// passes the magnitude check (it changes the reading's length by a few percent only) and reads as a lean (2 to
+    /// 3 m/s2 sideways is 12 to 17 degrees), which kp pulls the tilt towards for as long as it lasts and lets go again
+    /// over the next seconds. An estimate, not measured on a head. The glasses under host render seem to turn the
+    /// picture by their own gyro and take our poses in steps (build 25's fixed frames with the roll left out), so a
+    /// pose that leaves the gyro's path in a turn may show as steps; whether it does is what the test's switch is for.
     public func setTiltHold(rateDegS: Double) {
         lock.lock(); defer { lock.unlock() }
-        tiltHoldRate = rateDegS.isFinite && rateDegS > 0 ? rateDegS * .pi / 180 : 0
+        let rate = rateDegS.isFinite && rateDegS > 0 ? rateDegS * .pi / 180 : 0
+        // The same rate again (the test sets it with every change to its options) leaves a hold under way as it is.
+        guard rate != tiltHoldRate else { return }
+        tiltHoldRate = rate
         tiltHeldUntil = 0
         tiltHoldBegan = nil
     }
@@ -237,10 +241,11 @@ public final class HeadFusion: @unchecked Sendable {
             if !inHold {
                 tiltHoldBegan = nil
             } else {
-                let began = tiltHoldBegan ?? s.timestampNs
+                var began = tiltHoldBegan ?? s.timestampNs
+                // A stamp before the hold's start (the glasses' clock began again): the hold starts here.
+                if Int64(bitPattern: s.timestampNs &- began) < 0 { began = s.timestampNs }
                 tiltHoldBegan = began
-                let run = Int64(bitPattern: s.timestampNs &- began)
-                tiltHeld = run >= 0 && run <= Int64(Self.tiltHoldMaxNs)
+                tiltHeld = Int64(bitPattern: s.timestampNs &- began) <= Int64(Self.tiltHoldMaxNs)
             }
             if tiltHeld { tiltHeldCount += 1 }
         }

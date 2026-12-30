@@ -337,6 +337,27 @@ final class Build26Tests: XCTestCase {
         XCTAssertEqual(f.tiltHold.held, was + 100)
     }
 
+    func testTheSameRateAgainLeavesAHoldAsItIsAndAClockThatBeginsAgainStartsOne() {
+        let f = HeadFusion(axes: .one)
+        f.setTiltHold(rateDegS: 25)
+        var t: UInt64 = 10_000_000_000
+        func feed(_ n: Int, gyroY: Double) {
+            for _ in 0..<n {
+                f.report(ImuSample(timestampNs: t, gyro: SIMD3(0, gyroY, 0), accel: SIMD3(0, -9.8, 0)), arrived: Double(t) / 1e9)
+                t += 1_000_000
+            }
+        }
+        feed(101, gyroY: 3) // the first sample only levels; 100 steps, all fast
+        XCTAssertEqual(f.tiltHold.held, 100)
+        f.setTiltHold(rateDegS: 25)
+        feed(100, gyroY: 0) // inside the 300 ms after: still held
+        XCTAssertEqual(f.tiltHold.held, 200)
+        // The glasses' clock begins again: one step is dropped (a step back in time), then the turn is held afresh.
+        t = 1_000_000
+        feed(101, gyroY: 3)
+        XCTAssertEqual(f.tiltHold.held, 300)
+    }
+
     func testTheOptionsSaySo() {
         var o = PoseTiming.Options()
         XCTAssertFalse(o.description.contains("tilt held"))

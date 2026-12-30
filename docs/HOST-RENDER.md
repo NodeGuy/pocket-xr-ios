@@ -203,27 +203,34 @@ tilt at a quick turn's end shows with fixed frames is still open.
 
 **What the tilt after a quick turn is, as far as the numbers go.** Build 24's three clean quick turns read, against
 gravity: roll 0.7 before, 1.6 as the turn ended, 2.5 after 2 s calm; 2.6, -3.6, -2.7; -2.8, 4.2, 4.4. The roll that
-stays is the head's own (a head turned 60 degrees to one side is rolled about 5): the tracking would let an error go
-at 1/s, and it stays. The glasses counted no frame not shown, skipped or with a pose error in that run, so frames
-thrown away in the turn are not it either. The glasses' own Anchor shows the same roll, smoothly through the turn.
+stays is most likely the head's own (a head turned 60 degrees to one side rolled about 5): the tracking would let an
+error of its own go at 1/s, and this stays. Not checked against a real level edge. The glasses counted no frame not shown, skipped or with a pose error in that run, so frames
+thrown away in the turn are not it either. In the glasses' own Anchor, before build 25's test began, the user saw the windows "tilt smoothly (not quantized) the
+opposite direction of my head".
 What is wrong under host render with frames drawn per frame is that it arrives in a step as the turn ends. Why is not
 known. Two things could do it, and build 26 has a switch for each:
 
 - The glasses handle a roll we drew into a frame differently from one their warp adds. With fixed frames their warp
   does the whole roll and it is smooth (slowly, at least).
 - Our pose leaves the gyro's path for a moment in a quick turn: the sensor sits ahead of the neck, starting and
-  stopping a turn pushes it sideways by 2 to 3 m/s2, the 10 percent magnitude check lets that through, and `kp` pulls
-  the tilt 1 to 2.5 degrees towards the lean and back. By the fixed frames' run the glasses would show that as steps.
-  An estimate from the turn's speed, not a measurement; the 0.2 to 0.9 degrees between "as it ended" and "after 2 s"
-  above is the part of it still there as the turn ends.
+  stopping a turn might push it sideways by 2 to 3 m/s2 (250 deg/s reached in 0.15 s, 10 cm from the neck's axis), the
+  10 percent magnitude check lets that through, and `kp` pulls the tilt towards the lean: 2.5 to 3.7 degrees if the
+  push lasted 0.3 s one way, less for a push that turns round as the head stops. By the fixed frames' run the glasses
+  may show that as steps. All of it an estimate, nothing measured. The readings above moved 0.2 to 0.9 degrees between
+  "as it ended" and "after 2 s", which fits but could as well be the head moving.
 
 **Build 26 (not yet run):** two switches, both on by default and both changeable in a run.
 "Head roll: the glasses turn it" (`PoseTiming.Options.rollByWarp`): frames are drawn without the head's roll and their
 details say so, the poses keep it, so the glasses' warp does the whole roll as it does with fixed frames. The corners
-the warp turns in from outside the frame are black. "Tilt in a quick turn: gyro alone" (`holdTilt`,
+the warp turns in from outside the frame should come out black. Known costs: depth in 3D is a sideways shift in the
+frame, so a window off the default distance gets a small up-and-down difference between the eyes when the head is
+rolled (shift times the roll's sine), and things drawn square to the frame (the notice, the dock in the Space) turn
+with the whole roll. The wallpaper is drawn from the same roll-less pose as the windows (with "left out" it is levelled
+against the room instead). "Tilt in a quick turn: gyro alone" (`holdTilt`,
 `HeadFusion.setTiltHold`): above 25 deg/s and for 300 ms after, for 2 s in one go at most, the tracking's tilt follows
 the gyro alone. Only while the test streams its poses (the app's own drawing reads the same tracking in that time);
-as always otherwise. The run's last lines say in how many of the tracking's steps the tilt was held.
+as always otherwise. A head kept moving for over 2 s loses the hold until it has been slow for 300 ms, so pause
+between turns. The run's last lines say in how many of the tracking's steps the tilt was held.
 
 **Also learnt:**
 
