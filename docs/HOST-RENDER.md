@@ -294,6 +294,32 @@ a good one, since a push steady over the 50 ms spreads nothing). Reading it:
 Nothing new is sent to the glasses, and the orientation is worked out
 exactly as before.
 
+**Build 28, one run (Anchor, 120 Hz, the defaults, 94 s of host render, about ten quick 60 degree turns with the
+head held still after each):** "hardly any tilts"; one was seen, and it levelled itself slowly and smoothly. Build 28
+changed nothing in the tracking (a measurement only), so the difference from build 26's run is in the run. What
+differed that the logs show: host render held for the whole run with no drop (not shown 8, pose error 3, both at the
+entry), and the gyro's offset had been learnt before it (`biasReady` true; false in build 26's run, where the tilt held
+in a turn then ran on a gyro with its offset still in). Which of these it was is not known. The measurement:
+
+- After a quick turn the tracking's up is off the accelerometer's by 1 to 2 degrees (seven calm turns of 56 to 67
+  degrees: roll -0.8 to +1.9, pitch -1.1 to +1.9; the largest of all 53 holds that ended calm: roll 3.7, pitch 2.2),
+  with a spread of 0.2 to 0.5. That is the size of a tilt that then levels at a second's pace, and fits the one seen.
+- The pitch part changes sign with the turn's direction (left +1.0 to +1.9, right -0.5 to -1.1) and the roll part does
+  not (+0.9 to +1.9 in six of seven): the pattern of a gyro axis a degree or two off the accelerometer's, or of an
+  accelerometer offset that size. This run does not say which.
+- "Before" reads 2 to 4 degrees of roll with the sign of the turn about to come (right +1.7 to +4.4, left -1.0 to
+  -2.7): the accelerometer reading the turn's start, the sensor pushed sideways, as a lean. So the reading before a
+  hold is not a still one, and the hold is keeping pushes of that size out of the tilt.
+- The gyro's own sum over a turn has roll at 0.07 to 0.11 of the yaw, the same sign: the glasses sit pitched about 5
+  degrees to the axis the head turns about. That is the head's real motion, not an error.
+- The head's real roll against gravity, 2 s calm after turning, was +4.3 degrees at one end and -4.4 at the other. A
+  scene that stays level with the room then stands 4 degrees off the glasses' own level, correctly, and was not seen
+  as a tilt in this run. So what has been called the tilt is the error, not this.
+- The tilt followed the gyro alone in 57 percent of the tracking's steps: at 25 deg/s and 300 ms after, the hold is on
+  for most of a run of turns.
+- The glasses' own log named the Frame Rate Boost read (`NRDpGetFrameRateBoostEnable`, enable false, result 0): the
+  pair exists on the 1S, and reads off. Not yet set.
+
 **Also learnt:**
 
 - The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,
