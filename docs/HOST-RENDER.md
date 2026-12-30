@@ -159,6 +159,15 @@ glasses' own log that the filter drops.
 - When the poses' connection opens they log `LeopardServer new connection(3)!` and `check keepalive 3 false`. Whether
   a keepalive is expected on that connection is not known (a lead for the drops).
 
+**Build 24 again, from Follow and then from Anchor (to test "the tilt is state the glasses keep from Anchor"):** the
+tilt is there in both, so it is not Anchor's. From Follow (perception type 2, 60 Hz) the glasses left host render 4
+times in 74 s, each with the head turning (54 to 197 deg/s in the half second before), and came back within 20 ms each
+time; that run flashed. From Anchor (type 1, 120 Hz) there was no drop and no flashing in the 10 s it ran. At 60 Hz the
+glasses' own timing reads `[input_latency]` about 10 ms and `[new_frame_apply_latency]` about 5 ms (27 and 19 at 120
+Hz). The glasses' log has `CheckAndOperateLifecycle: id=nr_perception_id_#dof lifecycle=#, counter=#` 22 times and
+`TriggerPluginLifecycleRelease!` / `Stop!` 18 times in the Follow run, 6 in the Anchor run: not shown in full yet, a
+lead for what makes them leave.
+
 **Build 25 (not yet run).** Seen in build 24's run: the window slides smoothly while the head turns fast, and as the
 turn ends the scene is tilted about 5 degrees and stays so until the next turn. Two things in our own poses can do
 that. The head's real roll (build 24 measured 2 to 7 degrees of change across those turns, against the level room). And
