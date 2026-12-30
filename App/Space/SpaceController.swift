@@ -274,7 +274,15 @@ final class SpaceController: ObservableObject {
 
     /// The head for the wallpaper (Android 1.6.41): the recentre's tilt taken back off, so its horizon stays level with
     /// the room's however straight ahead was set.
-    var wallpaperHead: Quat { headTracked ? (Probe.shared.recentreTilt() * head).normalized : head }
+    var wallpaperHead: Quat {
+        // Build 25, the roll left out: the wallpaper's own roll (against the level room) is the one left out, from the
+        // real pose, so its horizon stays square to the display as the windows do.
+        if let real = headWithRoll { return PoseTiming.withoutRoll((Probe.shared.recentreTilt() * real).normalized) }
+        return headTracked ? (Probe.shared.recentreTilt() * head).normalized : head
+    }
+
+    /// The host render test with the roll left out (build 25): this frame's pose before its roll was taken out; else nil.
+    private var headWithRoll: Quat?
 
     /// The view's direction (yaw, pitch).
     var viewAim: SpaceAim { SpaceAim.of(head.rotate(SIMD3(0, 0, -1))) }
@@ -282,6 +290,7 @@ final class SpaceController: ObservableObject {
     func tick(now: Double, period: Double, view: SpaceView) {
         view.pinned = desktopPinned
         headIsDrawnPerFrame = false
+        headWithRoll = nil
         frameDeviceNs = 0
         // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D, and so is host render
         // (its record is proven for one picture for both eyes).
@@ -317,6 +326,11 @@ final class SpaceController: ObservableObject {
                 } else {
                     head = Probe.shared.drawPose(now: now, framePeriod: period, options: options)
                     frameTarget = HeadPose.drawTarget(now: now, framePeriod: period, options: options)
+                }
+                // Build 25: the roll left out of the drawn pose, as it is left out of the poses sent.
+                if HostRenderTest.shared.timing.noRoll {
+                    headWithRoll = head
+                    head = PoseTiming.withoutRoll(head)
                 }
                 headIsDrawnPerFrame = true
             } else {
@@ -1121,8 +1135,9 @@ final class SpaceController: ObservableObject {
             // 18 Dec 2026, Mike (build 19): the Space's windows looked crooked even after a recenter. A recenter keeps
             // the room's level (gravity), never the head's roll, so this logs the tilt the sensor reads at that moment:
             // with the head held level it should read near 0.
-            let r = head.rotate(SIMD3(1, 0, 0))
-            let f = head.rotate(SIMD3(0, 0, -1))
+            let read = headWithRoll ?? head
+            let r = read.rotate(SIMD3(1, 0, 0))
+            let f = read.rotate(SIMD3(0, 0, -1))
             AppLog.line(String(format: "space: recenter, the sensor reads the head %.1f deg up, %.1f deg rolled", asin(max(-1, min(1, f.y))) * 180 / .pi, asin(max(-1, min(1, r.y))) * 180 / .pi))
             Probe.shared.recentre(followTilt: tracking.recentreFollowsTilt)
         }

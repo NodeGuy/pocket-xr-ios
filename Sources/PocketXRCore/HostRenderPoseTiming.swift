@@ -136,11 +136,19 @@ public enum PoseTiming {
         /// The host render test only, frame details over the network: the small record on both eyes' top rows (as the
         /// full record is), else on the left eye's only and the right eye's rows black.
         public var smallRecordBothEyes = false
+        /// The host render test only (build 25): the roll is left out of every pose sent and of the pose each frame is
+        /// drawn from (withoutRoll), so the windows stay square to the display. The roll is the one in the poses' own
+        /// frame, the recentred one the windows are drawn in: the head's real roll, and with it the roll a level head
+        /// reads away from straight ahead when straight ahead was set looking up or down (TurnWatch). After a quick
+        /// turn the scene was seen tilted about 5 degrees; with this on, a tilt that stays is the glasses' own doing.
+        /// The angular velocity fields (Velocity) are not levelled: they stay the real head's, best left off with this.
+        public var noRoll = false
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
                     framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true,
-                    noSceneMode: Bool = false, recordVaries: RecordVaries = .all, smallRecordBothEyes: Bool = false) {
+                    noSceneMode: Bool = false, recordVaries: RecordVaries = .all, smallRecordBothEyes: Bool = false,
+                    noRoll: Bool = false) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -155,6 +163,7 @@ public enum PoseTiming {
             self.noSceneMode = noSceneMode
             self.recordVaries = recordVaries
             self.smallRecordBothEyes = smallRecordBothEyes
+            self.noRoll = noRoll
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -169,15 +178,31 @@ public enum PoseTiming {
         public var fitsRate: Bool { rateWindowMs > 0 || fadeTinyTurns }
 
         public var description: String {
-            "lead \(leadMs) ms, rate \(rateWindowMs > 0 ? "fitted over \(rateWindowMs) ms" : "the sample's gyro")"
+            let poses: String = "lead \(leadMs) ms, rate \(rateWindowMs > 0 ? "fitted over \(rateWindowMs) ms" : "the sample's gyro")"
                 + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
                 + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame (\(framePose))" : "fixed"), "
                 + "details \(frameInfo ? "over the network" : "in the picture"), "
-                + (noSceneMode ? "scene mode 1 not sent (the glasses' own display rate)"
-                    : "re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), scene mode \(sceneFirst ? "before" : "after") the poses")
-                + (frameInfo ? ", small record on \(smallRecordBothEyes ? "both eyes" : "the left eye only")"
-                    : ", record varies: " + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)"))
+            let scene: String = noSceneMode ? "scene mode 1 not sent (the glasses' own display rate)"
+                : "re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), scene mode \(sceneFirst ? "before" : "after") the poses"
+            let record: String = frameInfo ? ", small record on \(smallRecordBothEyes ? "both eyes" : "the left eye only")"
+                : ", record varies: " + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)")
+            let roll: String = noRoll ? ", roll left out (level with the head)" : ""
+            return poses + scene + record + roll
         }
+    }
+
+    /// [q] (head -> world) with its roll taken out: it looks the same way, and the head's right side is level in [q]'s
+    /// own world. The same quaternion sign as [q], so a run of poses stays continuous through a heading of 180 degrees.
+    /// Looking within about 3 degrees of straight up or down there is no heading to keep: [q] as it is.
+    public static func withoutRoll(_ q: Quat) -> Quat {
+        let f = q.rotate(SIMD3(0, 0, -1))
+        let flat = (f.x * f.x + f.z * f.z).squareRoot()
+        guard flat.isFinite, f.y.isFinite, flat > 0.05 else { return q }
+        let yaw = atan2(-f.x, -f.z)
+        let pitch = atan2(f.y, flat)
+        let r = (Quat.aboutY(yaw) * Quat.aboutX(pitch)).normalized
+        let dot = r.w * q.w + r.x * q.x + r.y * q.y + r.z * q.z
+        return dot < 0 ? Quat(-r.w, -r.x, -r.y, -r.z) : r
     }
 
     /// [q] (head -> world) turned forward [seconds] at [rate] (rad/s in the head's own axes, as HeadSample.rate): the
@@ -259,8 +284,10 @@ public enum PoseTiming {
         guard s.deviceNs != 0 else { return nil }
         let stamp = stamper.stamp(s.deviceNs &+ leadNs, device: s.deviceNs)
         let ahead = Double(Int64(bitPattern: stamp &- s.deviceNs)) / 1e9
-        let q = predict(s.orientation, rate: capped(leadRate ?? s.rate, seconds: ahead), seconds: ahead)
-        return HostRender.poseFrame(q, deviceNs: stamp, extras: extras(options, q: q, rate: s.rate, bias: s.bias))
+        // The velocity's world axes come from the real pose: the rate is in the real head's axes, roll and all.
+        let real = predict(s.orientation, rate: capped(leadRate ?? s.rate, seconds: ahead), seconds: ahead)
+        let q = options.noRoll ? withoutRoll(real) : real
+        return HostRender.poseFrame(q, deviceNs: stamp, extras: extras(options, q: real, rate: s.rate, bias: s.bias))
     }
 
     // MARK: the fitted turn rate

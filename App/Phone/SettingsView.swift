@@ -208,6 +208,13 @@ struct SettingsView: View {
             }
             .pickerStyle(.segmented)
             .disabled(hostRenderTest.running)
+            // Build 25: the head's roll left out of the poses and the drawing (the Space level with the head), or
+            // followed (level with the room). May be changed during a run.
+            Picker(L("Head roll"), selection: Binding(get: { t.noRoll }, set: { v in edit { $0.noRoll = v } })) {
+                Text(L("Left out (level with my head)")).tag(true)
+                Text(L("Followed (level with the room)")).tag(false)
+            }
+            .pickerStyle(.segmented)
         }
         .padding(.vertical, 6)
     }

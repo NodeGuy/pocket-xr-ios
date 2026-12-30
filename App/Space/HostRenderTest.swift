@@ -46,10 +46,12 @@ final class HostRenderTest: ObservableObject {
     /// stream put back to the baseline when it ends. Kept for the next test in this run of the app only.
     @Published private(set) var timing = HostRenderTest.defaults
 
-    /// What the test starts with: frames drawn per frame, their details over the network, scene mode 1 not sent.
+    /// What the test starts with: frames drawn per frame, their details over the network, scene mode 1 not sent, the
+    /// head's roll left out (build 25).
     private static var defaults: PoseTiming.Options {
         var o = networkOnly(.baseline, perFrame: true)
         o.noSceneMode = true
+        o.noRoll = true
         return o
     }
 
@@ -710,8 +712,17 @@ final class HostRenderTest: ObservableObject {
                     turnRecentres = s.recentres
                     turnWatch.headingMoved()
                 }
-                let level = (Probe.shared.recentreTilt() * s.orientation).normalized
-                if let line = turnWatch.add(level, degS: degS, t: now) { AppLog.line("host render test: \(line)") }
+                let tilt = Probe.shared.recentreTilt()
+                let level = (tilt * s.orientation).normalized
+                if let line = turnWatch.add(level, degS: degS, t: now) {
+                    // Build 25: the roll in the windows' own frame as well (it is what tilts them against the display,
+                    // and what "roll left out" takes out), and how far up straight ahead was set: a level head reads
+                    // a roll in that frame that grows with its heading when it was set looking up or down.
+                    let ahead = tilt.rotate(SIMD3(0, 0, -1))
+                    let setUp = asin(max(-1, min(1, ahead.y))) * 180 / .pi
+                    let inFrame = TurnWatch.rollDeg(s.orientation)
+                    AppLog.line("host render test: \(line)" + String(format: "; in the windows' frame the roll now reads %.1f deg (straight ahead was set %.1f deg up)", inFrame, setUp))
+                }
             }
         }
         // Network only (build 22): frame info before each frame and the small record in the left eye's rows. A frame

@@ -159,6 +159,20 @@ glasses' own log that the filter drops.
 - When the poses' connection opens they log `LeopardServer new connection(3)!` and `check keepalive 3 false`. Whether
   a keepalive is expected on that connection is not known (a lead for the drops).
 
+**Build 25 (not yet run).** Seen in build 24's run: the window slides smoothly while the head turns fast, and as the
+turn ends the scene is tilted about 5 degrees and stays so until the next turn. Two things in our own poses can do
+that. The head's real roll (build 24 measured 2 to 7 degrees of change across those turns, against the level room). And
+the windows' frame: a recentre takes the head's pitch as straight ahead (`recentreFollowsTilt`), so the frame the
+windows are drawn in is pitched, and in it a level head reads a roll that grows with its heading (5 degrees down at
+the recentre: 4.3 at 60 degrees). Build 25 adds "Head roll: left out" (`PoseTiming.Options.noRoll`, the default):
+`PoseTiming.withoutRoll` takes the roll, both kinds, out of every pose sent and of the pose each frame is drawn from, so
+the windows stay square to the display; in frames drawn per frame the wallpaper's roll is taken out against the level
+room, so with a pitched recentre it turns a little against the windows as the head turns and isn't warped exactly (0.6
+degrees at 5 degrees of pitch): recentre looking level for this run. If the tilt goes, it came from our poses, and each
+turn's log line says, of the tilt after the turn, how much was real roll and how much the frame (the roll in the
+windows' frame, and how far up straight ahead was set). If it stays, the glasses add it. Not levelled: the angular
+velocity fields. Within 3 degrees of straight up or down the roll is left in (a jump there).
+
 **Also learnt:**
 
 - The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,

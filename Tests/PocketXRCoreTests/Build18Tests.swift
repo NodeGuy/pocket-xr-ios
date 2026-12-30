@@ -215,3 +215,57 @@ final class Build24Tests: XCTestCase {
         XCTAssertEqual(k.other, 12)
     }
 }
+
+/// Build 25: the head's roll left out of the poses.
+final class Build25Tests: XCTestCase {
+    private func aboutZ(_ rad: Double) -> Quat { Quat(cos(rad / 2), 0, 0, sin(rad / 2)) }
+
+    private func assertSameTurn(_ a: Quat, _ b: Quat, _ message: String = "", line: UInt = #line) {
+        for v in [SIMD3<Double>(1, 0, 0), SIMD3<Double>(0, 1, 0), SIMD3<Double>(0, 0, 1)] {
+            let d = a.rotate(v) - b.rotate(v)
+            XCTAssertEqual((d * d).sum().squareRoot(), 0, accuracy: 1e-9, message, line: line)
+        }
+    }
+
+    func testWithoutRollKeepsTheViewAndLevelsTheHead() {
+        assertSameTurn(PoseTiming.withoutRoll(.identity), .identity)
+        assertSameTurn(PoseTiming.withoutRoll(aboutZ(0.09)), .identity, "a roll alone is taken out whole")
+        let level = Quat.aboutY(0.7) * Quat.aboutX(0.3)
+        let rolled = (level * aboutZ(0.2)).normalized
+        assertSameTurn(PoseTiming.withoutRoll(rolled), level, "heading and pitch stay")
+        assertSameTurn(PoseTiming.withoutRoll(level), level, "a level head is left as it is")
+        XCTAssertEqual(TurnWatch.rollDeg(PoseTiming.withoutRoll(rolled)), 0, accuracy: 1e-9)
+    }
+
+    func testWithoutRollKeepsTheQuaternionsSign() {
+        for yaw in [-3.1, -1.0, 0.0, 1.0, 3.1] {
+            let q = (Quat.aboutY(yaw) * aboutZ(0.1)).normalized
+            for sign in [1.0, -1.0] {
+                let s = Quat(sign * q.w, sign * q.x, sign * q.y, sign * q.z)
+                let r = PoseTiming.withoutRoll(s)
+                XCTAssertGreaterThan(r.w * s.w + r.x * s.x + r.y * s.y + r.z * s.z, 0.9, "yaw \(yaw), sign \(sign)")
+            }
+        }
+    }
+
+    func testStraightUpIsLeftAsItIs() {
+        let up = (Quat.aboutX(.pi / 2) * aboutZ(0.3)).normalized
+        XCTAssertEqual(PoseTiming.withoutRoll(up), up)
+    }
+
+    func testThePoseSentLeavesTheRollOut() {
+        let rolled = (Quat.aboutY(0.4) * aboutZ(0.2)).normalized
+        let s = HeadSample(orientation: rolled, rate: .zero, hostTime: 1, recentres: 0, deviceNs: 1_000_000)
+        var o = PoseTiming.Options()
+        var a = PoseTiming.Stamper()
+        var b = PoseTiming.Stamper()
+        let with = PoseTiming.pose(s, leadNs: 0, options: o, stamper: &a)
+        o.noRoll = true
+        let without = PoseTiming.pose(s, leadNs: 0, options: o, stamper: &b)
+        XCTAssertEqual(with, HostRender.poseFrame(rolled, deviceNs: 1_000_000))
+        XCTAssertEqual(without, HostRender.poseFrame(PoseTiming.withoutRoll(rolled), deviceNs: 1_000_000))
+        XCTAssertNotEqual(with, without)
+        XCTAssertTrue(o.description.contains("roll left out"))
+        XCTAssertFalse(PoseTiming.Options().description.contains("roll left out"))
+    }
+}
