@@ -34,8 +34,8 @@ import UIKit
 /// Review, build 34: three starts in a row that don't come up and it stops trying until the switch is turned off and on,
 /// a new control link or the screen comes back (HostRenderLivePlan.maxFailedStarts). With the switch on and the glasses
 /// in Spatial Anchor, the Space is drawn head fixed whenever host render isn't running (SpaceController.anchorHeld),
-/// since the glasses hold the picture themselves then. Build 35: unconfirmed, as 10404 may not be the menu's Anchor
-/// (HostRenderLivePlan.anchorHoldsPicture); each start logs the value it went by.
+/// since the glasses hold the picture themselves then. Build 36: Anchor is the space mode (10421) reading 0, found in
+/// build 35 (HostRenderLivePlan.anchorHoldsPicture); each start logs it.
 @MainActor
 final class HostRenderLive: ObservableObject {
     static let shared = HostRenderLive()
@@ -128,6 +128,7 @@ final class HostRenderLive: ObservableObject {
         c.screenSizePicked = AppModel.shared.screenMode != nil
         c.ultrawide = glasses.state.ultrawide
         c.links = glasses.state.linksOpened
+        c.spaceMode = glasses.state.oneSpaceMode
         return c
     }
 
@@ -274,12 +275,13 @@ final class HostRenderLive: ObservableObject {
         }
         if start.ultrawide == 1 { fail("the glasses read Ultrawide on"); return }
         guard start.stereo == 1 else { fail("the glasses read 3D \(start.stereo.map { "\($0)" } ?? "?"), not 3D side by side"); return }
-        // Build 35: 10404 read 0 all through build 34's run with Anchor on in the glasses' menu, so both it and the space
-        // mode (10421) are logged, and what the Anchor-held drawing (unconfirmed) goes by.
+        // Build 36: the menu's Anchor is the space mode (10421) reading 0 (build 35 on the 1S); 10404, whatever it is, is
+        // still logged. The Anchor-held drawing goes by 10421.
         let space = glasses.state.oneSpaceMode
-        AppLog.line("host render: at the start 10404 reads \(Self.show(start.anchor)), 10421 (space mode) \(Self.show(space)); "
-                    + "the Space is drawn head fixed while host render isn't running only when 10404 reads 1 (unconfirmed as "
-                    + "the menu's Anchor), so \(start.anchor == 1 ? "it is" : "it isn't") on these glasses now")
+        let anchor = space == 0 ? "Anchor on" : space == 1 ? "Anchor off (Follow)" : "Anchor not known"
+        AppLog.line("host render: at the start 10421 (space mode) reads \(Self.show(space)), \(anchor); 10404 \(Self.show(start.anchor)); "
+                    + "the Space is drawn head fixed while host render isn't running only with Anchor on, so "
+                    + "\(space == 0 ? "it is" : "it isn't") now")
         // The glasses' own log, as the test turns it on, filtered (HostRenderLiveLog). The run goes on without it.
         glassesLog = HostRenderLiveLog(start: ProcessInfo.processInfo.systemUptime)
         hzSaid = nil
@@ -375,8 +377,8 @@ final class HostRenderLive: ObservableObject {
         guard let hz = log.hz, hz != hzSaid else { return }
         if hzSaid == nil {
             let st = GlassesControl.shared.state
-            AppLog.line("host render: the glasses' display \(hz) Hz (their own log); 10404 reads \(Self.show(st.anchor)), "
-                        + "10421 (space mode) \(Self.show(st.oneSpaceMode))")
+            AppLog.line("host render: the glasses' display \(hz) Hz (their own log); 10421 (space mode, Anchor at 0) reads "
+                        + "\(Self.show(st.oneSpaceMode)), 10404 \(Self.show(st.anchor))")
         } else {
             AppLog.line("host render: the glasses' display \(hz) Hz now (was \(Self.show(hzSaid)))")
         }

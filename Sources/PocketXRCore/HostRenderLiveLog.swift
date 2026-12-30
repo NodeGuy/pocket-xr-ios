@@ -12,6 +12,10 @@ import Foundation
 ///     error`, `Wrong magic`, `Failed to deserialize`, `Failed to get metadata`, `frame_id inconsistent`, `meta data too
 ///     close`, `not shown reason`): counted; the first eventsPerMinute a minute logged with their text.
 ///   - Past those, one line a minute of how many more came, by kind.
+///   - Build 36, a burst window: after a `scene_mode changed` or a `Switch perception` line, every event (all kinds,
+///     padding included) is logged with its time for the next burstS, up to burstCap lines a window; each such line
+///     moves the window's end on. Build 35's drop at 44.4 s came with 26 more events that minute whose times the budget
+///     hid; the window shows the whole sequence.
 ///   - The compositor's status line (`space:… scene:… percep:… fps:…_… src/…`): only when its scene, tracker, display
 ///     rate (nominal, nominalHz) or src size changes from the last one logged (not the frames coming in, which jitter),
 ///     and once every statusEveryS anyway.
@@ -29,6 +33,12 @@ public struct HostRenderLiveLog: Sendable {
     public static let eventsPerMinute = 5
     public static let paddingPerMinute = 5
     public static let sceneChangesPerMinute = 30
+    public static let burstS = 20.0
+    public static let burstCap = 60
+    /// Build 36, review: all burst windows together log at most this many lines in each burstPeriodS, so glasses that
+    /// flash every few seconds can't fill the app's log ring in minutes; past it the per-minute budgets apply.
+    public static let burstBudget = 300
+    public static let burstPeriodS = 600.0
     /// The display rates the glasses run at; a reading within nominalSlack of one is that one.
     public static let nominalRates = [60, 72, 90, 120]
     static let nominalSlack = 3.0
@@ -66,6 +76,12 @@ public struct HostRenderLiveLog: Sendable {
     /// A status line saying host render runs (scene 1 or tracker 100) has come this run: dpu0 fps counts from then.
     private var hostRenderSeen = false
     private var countsResetSaid = false
+    /// The burst window: open until this host time, and the lines logged in it.
+    private var burstUntil = -Double.infinity
+    private var burstLines = 0
+    private var burstPeriodAt = -Double.infinity
+    private var burstPeriodLines = 0
+    private var burstCappedSaid = false
     private var statusAt = -Double.infinity
     private var statusMinuteAt: Double
     private var statusInMinute = 0
@@ -135,6 +151,28 @@ public struct HostRenderLiveLog: Sendable {
             if event.2 == .padding { stats.padding += 1 }
             if HostRenderTestPlan.sceneChangeFrom(line) == 1, HostRenderTestPlan.sceneChange(line) == 0, counting {
                 stats.drops += 1
+            }
+            // A drop or a switch of tracker opens (or moves on) the burst window; a new window counts afresh.
+            let trigger = event.2 == .scene || event.1 == "perception switched"
+            if trigger {
+                if now >= burstUntil { burstLines = 0 }
+                burstUntil = now + Self.burstS
+            }
+            if now - burstPeriodAt >= Self.burstPeriodS {
+                burstPeriodAt = now
+                burstPeriodLines = 0
+                burstCappedSaid = false
+            }
+            if now < burstUntil, burstLines < Self.burstCap, burstPeriodLines >= Self.burstBudget, !burstCappedSaid {
+                burstCappedSaid = true
+                out.append(String(format: "glasses (%.1f s): bursts capped at %d lines in %.0f min; the per-minute counts go on",
+                                  now - start, Self.burstBudget, Self.burstPeriodS / 60))
+            }
+            if now < burstUntil, burstLines < Self.burstCap, burstPeriodLines < Self.burstBudget {
+                burstLines += 1
+                burstPeriodLines += 1
+                out.append(String(format: "glasses (%.1f s): ", now - start) + String(line.suffix(200)))
+                return out
             }
             let shown: Bool
             switch event.2 {

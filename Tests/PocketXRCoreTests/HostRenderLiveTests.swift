@@ -100,6 +100,26 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(unknown.status.text, "Starting…")
     }
 
+    /// Build 36: at 60 Hz with the space mode (10421) reading 1, Anchor is off: the line says to turn it on.
+    func testThe60HzNoteFollowsTheSpaceMode() {
+        var m = Plan.Machine()
+        var c = ready()
+        c.spaceMode = 1
+        XCTAssertEqual(m.update(c, now: 0), .start)
+        m.began()
+        m.measured(hz: 60)
+        XCTAssertEqual(m.status.text, "Host render on, 60 Hz (turn Anchor on in the glasses' menu for 120 Hz)")
+        c.spaceMode = 0
+        _ = m.update(c, now: 3)
+        m.measured(hz: 120)
+        XCTAssertEqual(m.status.text, "Host render on, 120 Hz", "Anchor back on: 120 Hz, host render still on (build 35)")
+        c.spaceMode = nil
+        _ = m.update(c, now: 6)
+        m.measured(hz: 60)
+        XCTAssertEqual(m.status.text, "Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)",
+                       "not read: no advice")
+    }
+
     /// Review, build 34: Ultrawide turned on in the glasses' menu (also 3840x1080, so only its read shows it) stops
     /// the run.
     func testUltrawideReadWhileItRunsStopsIt() {
@@ -262,17 +282,18 @@ final class HostRenderLiveTests: XCTestCase {
 
     /// Review, build 34: with the switch on and Anchor on, the glasses hold the picture whenever host render doesn't:
     /// the Space is then drawn head fixed. Never with the switch off (normal mode as it was) or during the test.
+    /// Build 36: Anchor is the space mode (10421) reading 0; 1 is Follow, and not read is neither.
     func testAnchorHoldsThePictureWhileHostRenderIsOff() {
-        func holds(switchOn: Bool = true, one: Bool = true, anchor: Int? = 1, test: Bool = false, drawn: Bool = false,
+        func holds(switchOn: Bool = true, one: Bool = true, space: Int? = 0, test: Bool = false, drawn: Bool = false,
                    turn: Bool = true, pcVr: Bool = false, glasses: Bool = true) -> Bool {
-            Plan.anchorHoldsPicture(switchOn: switchOn, oneFamily: one, anchor: anchor, testRunning: test,
+            Plan.anchorHoldsPicture(switchOn: switchOn, oneFamily: one, spaceMode: space, testRunning: test,
                                     hostRenderDrawn: drawn, headTurnDrawn: turn, pcVr: pcVr, onGlasses: glasses)
         }
         XCTAssertTrue(holds())
         XCTAssertFalse(holds(switchOn: false), "normal mode with the switch off is left as it is")
         XCTAssertFalse(holds(one: false))
-        XCTAssertFalse(holds(anchor: 0), "Follow: the app draws the head's turn")
-        XCTAssertFalse(holds(anchor: nil), "not read: as normal mode")
+        XCTAssertFalse(holds(space: 1), "Follow (Anchor off): the app draws the head's turn")
+        XCTAssertFalse(holds(space: nil), "not read on this link: not taken as Anchor on")
         XCTAssertFalse(holds(test: true), "the test is left as it is")
         XCTAssertFalse(holds(drawn: true), "host render's record drawn: its own drawing")
         XCTAssertFalse(holds(turn: false), "nothing to leave out (head tracking off, Steady, Desktop unpinned)")

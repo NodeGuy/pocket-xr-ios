@@ -54,27 +54,35 @@ setting's key is kept, so the choice carries over). The test stays, for diagnost
   perception`, `StopDpRender`, `StartDpRender`, `DpRender Stopped`, `SetSceneMode`, `SetGlassesSceneMode`,
   `PerceptionRecenter`) and a frame's record or details refused (`Warp error`, `Wrong magic`, `Failed to deserialize`,
   `Failed to get metadata`, `frame_id inconsistent`, `meta data too close`, `not shown reason`), the first 5 a minute;
-  past those, a count for the minute by kind; the compositor's status line only when its scene, tracker, display rate or
+  past those, a count for the minute by kind. Build 36: after a `scene_mode changed` or a `Switch perception` line,
+  every event (all kinds, padding included) is logged with its time for the next 20 s, each such line moving the
+  window's end on, up to 60 lines a window (build 35's drop at 44.4 s, scene 1 to 0 to 1 in 50 ms with 16 frames not
+  shown, came with 26 more events that minute, 8 tracker switches, 6 StartDpRender, 4 StopDpRender, 3 frame_id
+  inconsistent, 2 SetSceneMode, 2 DpRender stopped, 1 PerceptionRecenter, whose times the budget hid). The compositor's status line only when its scene, tracker, display rate or
   src size changes (not the frames coming in, which jitter; at most 6 a minute) and once every 5 min; the error
   counts only when one rises, as the rise since the last line, at most every 20 s (counters that start again move the
   base, said once); `dpu0 fps` only when it moves by more than 1; everything else dropped. The line of numbers once a minute adds the drops (scene
   1 to 0 while it holds), padding colour frames and the rise of the error counts since the last one, and goes out early
   for a drop.
-- **Anchor's command is unconfirmed (build 35).** In build 34's run (350 s on the 1S, every pose and frame info
-  delivered, a few flashes seen) the wearer had Anchor on in the glasses' menu, yet 10404 read 0 at link open, at the
-  start and all through; 10421 read 0 at link open too (1 in build 32's run). So 10404 may not be the menu's Anchor.
-  Both are now read every 3 s, each change logged, and both logged at each start beside the first display rate from
-  the glasses' log.
+- **Anchor is the space mode, 10421 (build 35's run, measured).** Host render started about 5 s after launch, at
+  120 Hz. The wearer turned Anchor off in the glasses' menu at 103.6 s: the glasses switched tracker (perception 1 to
+  2), their display went to 60 Hz, and 10421 read 1 three seconds later; Anchor back on at about 119 s, the display
+  went to 120 Hz and 10421 read 0. 10404 read 0 all through (as in build 34, with Anchor on), and the earlier runs
+  agree (build 32's link open read 10421 = 1 in Follow; builds 33 and 34 read 0 with Anchor on, at 120 Hz). So 10421
+  reads 0 with Anchor on and 1 with it off (Follow); what 10404 is stays unknown (still read and its changes logged,
+  nothing depends on it). Host render stayed on (scene 1, tracker 100) through both switches, at 60 Hz with Anchor
+  off. Since build 36 Anchor is taken from 10421 (nil until it answers on a link, never taken as 0), and the 60 Hz
+  line says to turn Anchor on when 10421 reads 1.
 - **Settings changes while it runs.** A settings job (2D or 3D, Steady mode, Ultrawide) reaching the glasses' settings
   thread is held there, as during the test, but the first one held asks the app to end host render now
   (`SettingsControl.onHeldJob`): the end's scene mode 0 lets it go on, and host render starts again 3 s after, if the
   conditions still hold. The hold starts when the run's first step (`TestStep.liveStart`) runs, after every job queued
   before it.
-- **Anchor while host render isn't running (unconfirmed).** With the switch on, the glasses' Anchor holds the picture
-  whenever host render doesn't (a pause, a retry, Smooth Follow, Desktop pinned), so the app's own head turn would
-  move the windows twice: the Space is then drawn head fixed, as in Steady mode, and from straight ahead, as host
-  render's first frames are. It goes by 10404 reading 1, which may never happen if 10404 isn't the menu's Anchor (see
-  above); each start logs the value. Not yet seen on the glasses either: whether the windows jump at the hand over, by
+- **Anchor while host render isn't running.** With the switch on, the glasses' Anchor holds the picture whenever host
+  render doesn't (a pause, a retry, Smooth Follow, Desktop pinned), so the app's own head turn would move the windows
+  twice: the Space is then drawn head fixed, as in Steady mode, and from straight ahead, as host render's first frames
+  are. Since build 36 it goes by 10421 reading 0 (above; builds 34 and 35 went by 10404, which never read 1, so it never
+  ran); each start logs the value. Not yet seen on the glasses: whether the windows jump at the hand over, by
   however far the glasses' own Anchor straight ahead is from the app's recentre (the app can't read the glasses' one).
 - **Starts that fail:** after three in a row (no answer, the poses never arriving, a scene mode 1 seemingly left on)
   it stops trying: "Host render couldn't start; switch it off and on to try again". A new control link or the
@@ -82,7 +90,8 @@ setting's key is kept, so the choice carries over). The test stays, for diagnost
 - **The line under the switch:** "Host render on" while the poses reach the glasses with each frame's details, with
   the display rate the glasses' own log gives (build 35; their status line's fps pair, `dpu0 fps` or a brightness
   line, only from lines that say host render runs, and snapped to 60, 72, 90 or 120 so 119.4 is 120): "Host render
-  on, 120 Hz", "…, 90 Hz", or "Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)". A run that
+  on, 120 Hz", "…, 90 Hz", "Host render on, 60 Hz (turn Anchor on in the glasses' menu for 120 Hz)" when 10421 reads
+  1, else "Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)". A run that
   ends logs what the glasses' numbers had since the last line of them.
 - **The glasses' log left on:** a link lost mid-run turns only the phone's side off; the next link on the One family
   sends 10280 empty once (`netLogLeftOn`, kept across launches until an off is answered).
@@ -99,7 +108,10 @@ setting's key is kept, so the choice carries over). The test stays, for diagnost
   up. Leads: who orders the exit (the log filter keeps those lines from build 31), going back in too soon, no
   heartbeat on the poses' connection.
 - The live mode: build 34 held 350 s on the 1S with every pose and frame info delivered and a clean stop, but the
-  wearer saw a few flashes; build 35's filtered log is to say what the glasses did then. Normal mode's head tracking (the switch off, or host render
+  wearer saw a few flashes. Build 35's filtered log caught a drop at 44.4 s (scene 1 to 0 to 1 in 50 ms, 16 frames
+  not shown) followed by tracker switches and display restarts; whether a button or a recentre came then isn't known,
+  so build 36 logs the whole sequence around a drop.
+- PC VR crashed twice when tapped in build 35 (not investigated; left for now). Normal mode's head tracking (the switch off, or host render
   not running) still has the hard pull (the tilt), no levelling on a recentre, and the One's field of view for a 1S
   (4 % out); the tilt hold and gentle pull are on only while host render's poses go.
 - Anchor is set by hand, in the live mode too (it is only read). (The test can no longer ask for Frame Rate Boost; it

@@ -56,6 +56,9 @@ public enum HostRenderLivePlan {
         /// The control link's number (SettingsControl.State.linksOpened): a new one starts the failed starts' count
         /// again.
         public var links = 0
+        /// Build 36: the One's space mode (10421) as last read: 0 Anchor on in the glasses' menu, 1 off (Follow); nil not
+        /// read on this link.
+        public var spaceMode: Int?
         public init() {}
     }
 
@@ -170,6 +173,8 @@ public enum HostRenderLivePlan {
         /// before a reading. (Build 34 went by Spatial Anchor, 10404, which read 0 through a run the wearer had Anchor
         /// on for: it may not be the menu's Anchor.)
         public private(set) var hz: Int?
+        /// The space mode (10421) as of the last update, for the 60 Hz note: 1 is Anchor off.
+        public private(set) var spaceMode: Int?
         /// Starts that didn't come up since the last one that did (or since the count started again).
         public private(set) var failedStarts = 0
         /// maxFailedStarts were reached: no more tries until the switch, the control link or the screen starts again.
@@ -190,6 +195,7 @@ public enum HostRenderLivePlan {
         public mutating func update(_ c: Conditions, now: Double) -> Action {
             let b = HostRenderLivePlan.block(c)
             block = b
+            spaceMode = c.spaceMode
             // The tries count again from the switch turned off and on, a new control link or the screen back.
             if failedStarts > 0, !c.switchOn || !c.screenConnected || !c.linkUp || c.links != failedOnLink {
                 failedStarts = 0
@@ -268,7 +274,10 @@ public enum HostRenderLivePlan {
                 // glasses' own reading from their log.
                 switch hz {
                 case nil: return Status("Host render on")
-                case 60?: return Status("Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)")
+                case 60?:
+                    // Build 36: 10421 reads 1 with Anchor off in the glasses' menu (build 35, on the 1S).
+                    return spaceMode == 1 ? Status("Host render on, 60 Hz (turn Anchor on in the glasses' menu for 120 Hz)")
+                        : Status("Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)")
                 case let rate?: return Status("Host render on, %ld Hz", rate)
                 }
             case .starting:
@@ -298,13 +307,14 @@ public enum HostRenderLivePlan {
     /// Steady, Desktop unpinned). Not while PC VR runs (SteamVR takes the app's head pose, which must keep moving) and not
     /// when the Space is on the phone's own screen (the glasses' Anchor holds only their picture).
     ///
-    /// Build 35: UNCONFIRMED. [anchor] is 10404, which read 0 all through build 34's run on a 1S whose wearer had Anchor
-    /// on, so it may not be the menu's Anchor and this may never be true. Kept as it is until the watch's reads of 10404
-    /// and 10421 (logged at each change and at each live start) show which one follows the menu.
-    public static func anchorHoldsPicture(switchOn: Bool, oneFamily: Bool, anchor: Int?, testRunning: Bool,
+    /// Build 36: Anchor is the One's space mode (10421) reading 0, as build 35 found on the 1S: Anchor turned off in the
+    /// glasses' menu, 10421 read 1 (their display at 60 Hz), and 0 again with Anchor back on (120 Hz); builds 32 to 34
+    /// agree. 10404 read 0 all through, so nothing depends on it. [spaceMode] nil (not read on this link, or refused) is
+    /// not Anchor.
+    public static func anchorHoldsPicture(switchOn: Bool, oneFamily: Bool, spaceMode: Int?, testRunning: Bool,
                                           hostRenderDrawn: Bool, headTurnDrawn: Bool, pcVr: Bool = false,
                                           onGlasses: Bool = true) -> Bool {
-        switchOn && oneFamily && anchor == 1 && !testRunning && !hostRenderDrawn && headTurnDrawn && !pcVr && onGlasses
+        switchOn && oneFamily && spaceMode == 0 && !testRunning && !hostRenderDrawn && headTurnDrawn && !pcVr && onGlasses
     }
 
     /// The line under the switch while [b] keeps host render off.

@@ -321,7 +321,7 @@ final class SpaceController: ObservableObject {
         // Only with "Glasses hold the Space" on (never in normal mode with it off, nor during the test).
         let heldByAnchor = HostRenderLivePlan.anchorHoldsPicture(
             switchOn: tracking.hostRender, oneFamily: GlassesControl.shared.isOne && Probe.shared.snapshot.axesOne,
-            anchor: GlassesControl.shared.state.anchor, testRunning: HostRenderTest.shared.running,
+            spaceMode: GlassesControl.shared.state.oneSpaceMode, testRunning: HostRenderTest.shared.running,
             hostRenderDrawn: hostRender.recordsDrawn, headTurnDrawn: headTracked && !flatDrawn,
             pcVr: PcVrSession.shared.active, onGlasses: onGlasses)
         if heldByAnchor != anchorHeld {

@@ -46,9 +46,10 @@ final class HostRenderLiveLogTests: XCTestCase {
         XCTAssertEqual(log.take("[Flinger] StopDpRender", now: 2).count, 1, "other events keep their own budget")
         let drop = log.take("[Flinger] scene_mode changed from: 1 to 0", now: 3)
         XCTAssertEqual(drop, ["glasses (3.0 s): [Flinger] scene_mode changed from: 1 to 0"])
+        // Build 36: the drop opened a burst window (60 lines); past it, scene changes keep their own 30 a minute.
         var scenes = 1
-        for i in 0..<40 { scenes += log.take("scene_mode changed from: 0 to 1", now: 4 + Double(i) * 0.1).count }
-        XCTAssertEqual(scenes, HostRenderLiveLog.sceneChangesPerMinute, "a hard cap a minute")
+        for i in 0..<100 { scenes += log.take("scene_mode changed from: 0 to 1", now: 4 + Double(i) * 0.1).count }
+        XCTAssertEqual(scenes, HostRenderLiveLog.burstCap + HostRenderLiveLog.sceneChangesPerMinute, "hard caps")
         let more = log.flush(now: 61)
         XCTAssertTrue(more[0].contains("45 padding colour") && more[0].contains("11 scene mode changed"), more[0])
         let s = log.takeStats()
@@ -199,5 +200,79 @@ final class HostRenderLiveLogTests: XCTestCase {
         _ = log.take(counts, now: 2)
         _ = log.take(counts.replacingOccurrences(of: "skip:10", with: "skip:11"), now: 3)
         XCTAssertTrue(log.anyPending, "an error count risen")
+    }
+
+    /// Build 36: after a drop (or a tracker switch) every event is logged with its time for 20 s. Build 35's drop at
+    /// 44.4 s on the 1S: scene 1 to 0 to 1 in 50 ms, 16 frames not shown, then 26 more events that minute whose times
+    /// the 5 a minute budget hid.
+    func testTheWholeSequenceAroundADrop() {
+        var log = HostRenderLiveLog(start: 0)
+        // Before: the ordinary budget.
+        for i in 0..<HostRenderLiveLog.eventsPerMinute { _ = log.take("[Dove] StartDpRender", now: 10 + Double(i)) }
+        XCTAssertEqual(log.take("[Dove] StopDpRender", now: 20), [], "the budget is used")
+        var lines = [String]()
+        lines += log.take("[Flinger] scene_mode changed from: 1 to 0", now: 44.40)
+        lines += log.take("[Flinger] scene_mode changed from: 0 to 1", now: 44.45)
+        for i in 0..<16 { lines += log.take("[Flinger] use padding color reason 2", now: 44.46 + Double(i) * 0.008) }
+        let after: [(Double, String)] = [
+            (44.7, "[Dove] Switch perception 1 -> 2"), (44.8, "[Dove] StopDpRender"), (44.9, "[Dove] DpRender Stopped"),
+            (45.0, "[Dove] FlingerCtrl::SetSceneMode 0"), (45.1, "[Dove] PerceptionRecenter"), (45.3, "[Dove] StartDpRender"),
+            (45.4, "[Dove] Switch perception 2 -> 1"), (45.5, "[Flinger] frame_id inconsistent: 2711 vs 2712"),
+            (46.0, "[Dove] StartDpRender"), (47.0, "[Dove] Switch perception 1 -> 2"), (48.0, "[Dove] StopDpRender"),
+            (49.0, "[Dove] Switch perception 2 -> 1"), (50.0, "[Dove] StartDpRender"), (51.0, "[Flinger] frame_id inconsistent: 1 vs 2"),
+            (52.0, "[Dove] FlingerCtrl::SetSceneMode 1"), (53.0, "[Dove] Switch perception 1 -> 2"), (54.0, "[Dove] StopDpRender"),
+            (55.0, "[Dove] DpRender Stopped"), (56.0, "[Dove] Switch perception 2 -> 1"), (57.0, "[Dove] StartDpRender"),
+            (58.0, "[Dove] Switch perception 1 -> 2"), (59.0, "[Dove] StartDpRender"), (60.0, "[Dove] StopDpRender"),
+            (61.0, "[Flinger] frame_id inconsistent: 3 vs 4"), (62.0, "[Dove] Switch perception 2 -> 1"), (63.0, "[Dove] StartDpRender"),
+        ]
+        XCTAssertEqual(after.count, 26)
+        for (t, line) in after { lines += log.take(line, now: t) }
+        let events = lines.filter { !$0.contains("more host render events") }
+        XCTAssertEqual(events.count, 2 + 16 + 26, "every one, with its time")
+        XCTAssertTrue(events.contains("glasses (44.4 s): [Flinger] scene_mode changed from: 1 to 0"))
+        XCTAssertTrue(events.contains("glasses (45.5 s): [Flinger] frame_id inconsistent: 2711 vs 2712"))
+        // The last switch (62 s) keeps the window open to 82 s; after it, the budget again.
+        XCTAssertEqual(log.take("[Dove] StopDpRender", now: 81).count, 1, "still in the window")
+        XCTAssertEqual(log.take("[Dove] StopDpRender", now: 83).count, 1, "the budget again (its minute began at 60 s)")
+        XCTAssertEqual(log.takeStats().drops, 1)
+    }
+
+    func testABurstWindowHasACap() {
+        var log = HostRenderLiveLog(start: 0)
+        var shown = log.take("scene_mode changed from: 1 to 0", now: 1).count
+        for i in 0..<100 { shown += log.take("use padding color reason 2", now: 1.1 + Double(i) * 0.01).count }
+        XCTAssertEqual(shown, HostRenderLiveLog.burstCap + HostRenderLiveLog.paddingPerMinute,
+                       "60 in the window, then padding's own budget")
+    }
+
+    /// Review, build 36: separate windows (a drop and its padding every 25 s) share an overall budget, so the app's log
+    /// ring isn't filled in minutes; past it, one note, then the per-minute budgets.
+    func testBurstWindowsShareABudget() {
+        var log = HostRenderLiveLog(start: 0)
+        var lines: [String] = []
+        var t = 1.0
+        while t < HostRenderLiveLog.burstPeriodS - 30 {
+            lines += log.take("[Flinger] scene_mode changed from: 1 to 0", now: t)
+            for i in 0..<30 { lines += log.take("use padding color reason: 0x1", now: t + 0.1 + Double(i) * 0.01) }
+            t += 25
+        }
+        let burst = lines.filter { $0.hasPrefix("glasses (") && !$0.contains("bursts capped") }.count
+        XCTAssertEqual(lines.filter { $0.contains("bursts capped") }.count, 1)
+        // The budget, plus what the per-minute budgets let through once it is spent (scene changes and padding).
+        XCTAssertLessThanOrEqual(burst, HostRenderLiveLog.burstBudget + 10 * (HostRenderLiveLog.sceneChangesPerMinute
+                                                                              + HostRenderLiveLog.paddingPerMinute))
+        XCTAssertEqual(log.takeStats().drops, 23, "every drop still counted")
+    }
+
+    /// Review, build 36: only a plain answer gives the space mode (Anchor on is 0, so a misread must not be 0).
+    func testTheSpaceModeOnlyFromAPlainAnswer() {
+        typealias A = ControlWire.Answer
+        XCTAssertNil(SettingsControl.spaceMode(nil))
+        XCTAssertEqual(SettingsControl.spaceMode(A(type: 0, id: 1, result: 0)), 0, "empty: a real 0")
+        XCTAssertEqual(SettingsControl.spaceMode(A(type: 0, id: 1, result: 0, value: 1)), 1)
+        XCTAssertNil(SettingsControl.spaceMode(A(type: 0, id: 1, result: 5004)), "refused")
+        XCTAssertNil(SettingsControl.spaceMode(A(type: 0, id: 1, result: 0, shaped: false)), "not parsed")
+        XCTAssertNil(SettingsControl.spaceMode(A(type: 0, id: 1, result: 0, text: "unsupported")), "a text answer")
+        XCTAssertNil(SettingsControl.spaceMode(A(type: 0, id: 1, result: 0, value2: 2)), "two values")
     }
 }

@@ -39,8 +39,8 @@ public final class SettingsControl: @unchecked Sendable {
         /// Control links opened so far: a new number is a new link (host render stops on one).
         public var linksOpened = 0
         /// The One's space mode (10421, read only) as last read: at link open and, since build 35, every few seconds
-        /// while "Glasses hold the Space" is on, to learn which of it and Spatial Anchor (10404) follows the menu's
-        /// Anchor (10404 read 0 all through build 34's run with Anchor on). nil not read.
+        /// while "Glasses hold the Space" is on. Build 36: it is the menu's Anchor (build 35 on the 1S): 0 Anchor on, 1
+        /// off (Follow). nil until answered with result 0 on this link (a refusal or no answer is not 0).
         public var oneSpaceMode: Int?
         public init() {}
     }
@@ -383,8 +383,8 @@ public final class SettingsControl: @unchecked Sendable {
         guard let l = link, !l.closed else { return }
         let anchor: Int? = l.get(ControlWire.anchorGet)?.flag
         let wide: Int? = l.get(ControlWire.ultrawideGet)?.flag
-        // Build 35: and the One's space mode (10421, read only, as at link open), to learn which follows the menu.
-        let mode: Int? = l.get(ControlWire.spaceModeGet)?.flag
+        // Build 35: and the One's space mode (10421, read only, as at link open): build 36, the menu's Anchor.
+        let mode = Self.spaceMode(l.get(ControlWire.spaceModeGet))
         var changed = false
         // Every change of 10404 and 10421 logged, also one another read caught first.
         if let anchor, anchor != anchorSaid {
@@ -392,7 +392,7 @@ public final class SettingsControl: @unchecked Sendable {
             anchorSaid = anchor
         }
         if let mode, mode != spaceModeSaid {
-            plog("settings: 10421 (space mode) reads \(mode) now")
+            plog("settings: 10421 (space mode) reads \(mode) now" + (mode == 0 ? ": Anchor on" : mode == 1 ? ": Anchor off (Follow)" : ""))
             spaceModeSaid = mode
         }
         if let anchor, anchor != state.anchor {
@@ -409,6 +409,14 @@ public final class SettingsControl: @unchecked Sendable {
             changed = true
         }
         if changed { publish() }
+    }
+
+    /// The space mode (10421) in [a]: its flag only when answered with result 0 (an empty value is a real 0, proto3
+    /// leaving zero out); nil for no answer or a refusal, which must not read as 0, Anchor on.
+    static func spaceMode(_ a: ControlWire.Answer?) -> Int? {
+        // Review, build 36: only an answer of the usual shape (an unparsed or text answer also reads result 0, no value).
+        guard let a, a.result == 0, a.shaped, a.text == nil, a.value2 == nil else { return nil }
+        return a.flag
     }
 
     /// "Glasses hold the Space" on or off (watching): while on, Spatial Anchor, Ultrawide and the space mode (10421) are read every few seconds.
@@ -466,12 +474,15 @@ public final class SettingsControl: @unchecked Sendable {
     /// carries on by itself on the new link.
     private func openLink(queueApply: Bool) -> Bool {
         guard let l = try? ControlLink() else {
-            if state.link { state.link = false; publish() }
+            // Review, build 36: no link, no known space mode (another pair of glasses may come next).
+            if state.link || state.oneSpaceMode != nil { state.link = false; state.oneSpaceMode = nil; publish() }
             return false
         }
         link = l
         linkOpenedAt = Date()
         state.linksOpened += 1
+        // Build 36: the space mode (Anchor) is not known on a new link until it answers.
+        state.oneSpaceMode = nil
         sizeUnanswered = false
         sizeSilent = 0
         plog("settings: control link open via \(l.via)")
@@ -482,11 +493,11 @@ public final class SettingsControl: @unchecked Sendable {
         // 0.2.1: what the glasses said on a new link, so a report shows it (reads only; nothing is set here).
         plog("settings: on the link: 3D \(Self.show(st.stereo)), Spatial Anchor \(Self.show(st.anchor)), Ultrawide \(Self.show(st.ultrawide))")
         if glasses.family == .one {
-            // 0.2.1, read only: the space mode (10421), which reads 1 in follow on the Aura. What it reads on the One in
-            // the glasses' own Follow or Anchor mode is not yet known; logged so a tester's report can tell.
+            // 0.2.1, read only: the space mode (10421), which reads 1 in follow on the Aura. Build 36: on the One family
+            // it is the menu's Anchor, 0 on and 1 off (Follow), as build 35 found on the 1S.
             let mode: ControlWire.Answer? = l.get(ControlWire.spaceModeGet)
             plog("settings: the One's space mode (10421, read only): \(mode.map { "result \($0.result), value \($0.flag)" } ?? "no answer")")
-            state.oneSpaceMode = mode?.flag
+            state.oneSpaceMode = Self.spaceMode(mode)
             publish()
         }
         // What the watch logs a change from (build 35).
