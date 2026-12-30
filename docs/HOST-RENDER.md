@@ -1,4 +1,4 @@
-# Host render: where it stands (30 Dec 2026; fixed frames solved in build 17, frames drawn per frame in progress)
+# Host render: where it stands (30 Dec 2026; working on the 1S as of build 30, in the test only)
 
 Notes for picking the host render work back up: what works, what we learnt, and the tests still to run. Glasses:
 XREAL 1S (firmware 15.1.03.714, pilot 2.1.0). Phone: iPhone 15 Pro Max, iOS 27.2.1. Mac: Apple-silicon MacBook Pro.
@@ -8,7 +8,37 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
 
 ## Summary
 
-- **Solved (build 17): send scene mode 1 before the poses, and the glasses warp at 90 Hz from the start** (measured,
+**Where it stands (build 30):** the whole Space drawn per frame from the head, warped late by the glasses at 120 Hz,
+with no jitter and no tilt: "the windows didn't budge" (by eye, 53 s; the log agrees). All of it lives in the host
+render test (Settings), not yet in the app's normal path.
+
+The recipe that works, each part found by a test on the glasses:
+
+1. 3D side by side (3840x1080 at 60 Hz from the phone), the glasses' own screen at 154" and 4 m.
+2. The glasses in Spatial Anchor, set by hand in their menu: their panels then run at 120 Hz. Scene mode 1 is not
+   sent (it drops them to 90 Hz, where 60 frames a second judder and flash). Frame Rate Boost is not the way: asked
+   for with Anchor off, the picture went black (by eye, 30 Dec).
+3. The head's poses streamed at 1 kHz on a second connection, unpredicted (lead 0 ms). The poses alone switch the
+   glasses into host render.
+4. Each frame drawn from the newest pose, its details sent over the network (frame info, 102) just before it, with a
+   small marker in the left eye's top two rows. The full record painted into the picture is not used per frame.
+5. Head tracking that does not chase the accelerometer: the tilt held on the gyro through a turn, and levelled
+   gently after (0.3 a second quiet, 0.02 moving, in place of 1.0), on a gyro offset kept between runs.
+
+**Still open:**
+
+- The glasses sometimes leave host render by themselves and come back within 40 ms; flashing can follow. Not seen in
+  build 30's 53 s; they came late in three-minute runs. Upstream Android met the same on an Aura and gave its version
+  up. Leads: who orders the exit (the log filter drops those lines), going back in too soon, no heartbeat on the
+  poses' connection.
+- None of it is in the app's normal path, and normal mode's head tracking still has the hard pull (the tilt), no
+  levelling on a recentre, and the One's field of view for a 1S (4 % out).
+- Anchor is set by hand. The Frame Rate Boost switch in the test should go.
+
+**Earlier findings that still stand:**
+
+- **Build 17 (superseded by build 23, which sends no scene mode 1): send scene mode 1 before the poses, and the
+  glasses warp at 90 Hz from the start** (measured,
   and by eye: "it looked great"). They choose their display rate at the moment the pose stream switches them into
   host render, and only choose 90 Hz if scene mode 1 is already set. Sent after the poses (our old order), they stay
   at 60 Hz, and 60 Hz is what showed most of the jitter. See "Solved: 90 Hz from the start" below.
@@ -20,9 +50,6 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
 - **Host render works on the 1S from an iPhone** (measured): scene mode 1, a record in each frame's top two pixel
   rows, and head poses streamed to the glasses' remote tracker. 2D and 3D side by side both hold; the glasses' screen
   must be set to 154" at 4 m.
-- **What is left is jitter proportional to head speed** (measured). The glasses' compositor applies each streamed
-  pose as it is, with no extrapolation (read), so the phone must predict its poses to the moment of display.
-  Build 11's pose lead tests that.
 - **XREAL's SDK on a Mac: test failed.** HelloMR (SDK 3.1.2) never got the 1S into 3D or host render, so the
   recordings show a session that did not work. In it the SDK streamed raw poses at 50 Hz and sent frame info for
   frames drawn 75 ms ahead (measured), but that may not be what a working session sends. Not evidence either way.
