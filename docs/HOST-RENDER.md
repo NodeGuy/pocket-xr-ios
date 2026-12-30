@@ -111,6 +111,15 @@ setting's key is kept, so the choice carries over). The test stays, for diagnost
   wearer saw a few flashes. Build 35's filtered log caught a drop at 44.4 s (scene 1 to 0 to 1 in 50 ms, 16 frames
   not shown) followed by tracker switches and display restarts; whether a button or a recentre came then isn't known,
   so build 36 logs the whole sequence around a drop.
+- **Solved in build 37: the flashing in Follow.** Build 36's full sequences showed that in Follow (10421 = 1) the
+  glasses take the picture back for their own tracker every 3 s or so: `SetSceneMode 0`, perception 100 to 2,
+  `StartDpRender`, then `SetSceneMode 1`, perception 2 to 100, and a `PerceptionRecenter error: 4`, all in about
+  30 ms, a flash each time, with the display at 60 Hz. With Anchor on (10421 = 0) none of that came, and host render
+  held at 120 Hz. No command is known to stop it, so since build 37 host render pauses in Follow ("Paused: turn
+  Anchor on in the glasses' menu for host render") and the app draws the head's turn itself; Anchor back on starts it
+  again. Build 37 on the 1S: Follow chosen at 56.7 s, read at 58.8 s, host render off cleanly at 59.4 s (one flash
+  from the glasses in between); Anchor on at 99.0 s, host render on again at 103.1 s at 120 Hz. With Anchor on, one
+  drop in about 2.5 minutes remains (build 36, at 49.5 s; the same sequence, so the glasses' own doing there too).
 - PC VR crashed twice when tapped in build 35 (not investigated; left for now). Normal mode's head tracking (the switch off, or host render
   not running) still has the hard pull (the tilt), no levelling on a recentre, and the One's field of view for a 1S
   (4 % out); the tilt hold and gentle pull are on only while host render's poses go.
