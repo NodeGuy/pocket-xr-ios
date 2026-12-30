@@ -81,7 +81,7 @@ func hostRenderChecks() {
     check(!seen.scene1 && seen.statusLines == 1 && seen.srcSizes == ["1760x1100"], "scene 0 alone is not host render")
     check(HostRenderTestPlan.summary(seen, sceneAnswer: 0, sceneSent: true, confirmed3D: true, why: "the 60 s ended")
           == "the 60 s ended; 3D confirmed yes; scene mode 1 accepted; scene:1 percep:100 seen no (no scene 1 seen); "
-          + "src full size no (src 1760x1100) in 1 status lines",
+          + "src full size no (src 1760x1100) in 1 status lines; scene 1 to 0 0 times (the test's own included)",
           "the summary says no scene 1, 3D confirmed and the shrunk size read")
     seen.take("scene_mode changed from: 0 to 1")
     check(seen.scene1 && !seen.held, "a change to scene 1 counts as scene 1 seen")
@@ -93,7 +93,8 @@ func hostRenderChecks() {
     let both = HostRenderTestPlan.summary(seen, sceneAnswer: nil, sceneSent: true, confirmed3D: true, why: "stopped")
     check(both.contains("scene mode 1 not answered") && both.contains("scene:1 percep:100 seen yes"), "an unanswered scene mode 1 and the hold are said")
     check(HostRenderTestPlan.summary(HostRenderTestPlan.Seen(), sceneAnswer: nil, sceneSent: false, confirmed3D: false, why: "x")
-          == "x; 3D confirmed no; scene mode 1 not sent; scene:1 percep:100 seen no (no scene 1 seen); src full size unknown (src none) in 0 status lines",
+          == "x; 3D confirmed no; scene mode 1 not sent; scene:1 percep:100 seen no (no scene 1 seen); src full size unknown (src none) in 0 status lines; "
+             + "scene 1 to 0 0 times (the test's own included)",
           "nothing sent, nothing seen")
     check(HostRenderTestPlan.summary(seen, sceneAnswer: 5004, sceneSent: true, confirmed3D: true, why: "x").contains("refused (result 5004)"),
           "a refusal is said with its result")

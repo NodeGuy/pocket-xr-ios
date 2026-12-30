@@ -29,11 +29,12 @@ The recipe that works, each part found by a test on the glasses:
 
 - The glasses sometimes leave host render by themselves and come back within 40 ms; flashing can follow. Not seen in
   build 30's 53 s; they came late in three-minute runs. Upstream Android met the same on an Aura and gave its version
-  up. Leads: who orders the exit (the log filter drops those lines), going back in too soon, no heartbeat on the
-  poses' connection.
+  up. Leads: who orders the exit (the log filter keeps those lines from build 31), going back in too soon, no
+  heartbeat on the poses' connection.
 - None of it is in the app's normal path, and normal mode's head tracking still has the hard pull (the tilt), no
   levelling on a recentre, and the One's field of view for a 1S (4 % out).
-- Anchor is set by hand. The Frame Rate Boost switch in the test should go.
+- Anchor is set by hand. (The test can no longer ask for Frame Rate Boost; it only sets it off if a run of builds
+  27 to 30 left it on.)
 
 **Earlier findings that still stand:**
 

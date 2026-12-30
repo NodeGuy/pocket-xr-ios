@@ -1144,12 +1144,10 @@ extension SettingsControl {
         /// (State.linksOpened).
         case netLogOn(link: Int)
         /// Build 27. Frame Rate Boost read (10352) and logged, after the glasses' log is on so their own lines name
-        /// what the read ran. Only if [ask], and only if that read answered result 0 with a plain 0: it is set on
-        /// (10353 = 1) and read back. Anything else from the read (no answer, a result other than 0, a value that is
-        /// not 0 or 1, an answer of another shape: plainFlag) and nothing is set. Set off again by sceneOff as the test
-        /// ends. While an earlier run's off is not confirmed (boostLeftOn), it is set off here first, asked or not.
-        /// Only on control link number [link]. ok: set on by this step and read back on.
-        case boost(link: Int, ask: Bool)
+        /// what the read ran. Never set on: build 27 to 30 could ask for it, and asked for with Anchor off it blacked
+        /// the picture (30 Dec). Only set off (10353, empty), and only while an off from one of those runs is not
+        /// confirmed (boostLeftOn), on a read that is a plain flag (plainFlag). Only on control link number [link].
+        case boost(link: Int)
         /// Scene mode 1 (10281 = 1), after a 0 if it may have been left on (xreal-spatial-desk: 1 again after a drop is
         /// a silent no-op). Only on control link number [link], open at least HostRenderTestPlan.minUpS, with 3D read
         /// back as 1 and Ultrawide as 0 just before, and the record on the glasses' screen (setTestRecordShown), unless
@@ -1184,9 +1182,6 @@ extension SettingsControl {
         /// The re-entry: whether scene mode 1 is taken (or may be) after it. linkAge: whether scene mode 1 may be on
         /// now (taken, or left on by an earlier run whose closing 0 went unanswered).
         public var sceneHeld: Bool?
-        /// Build 27, the boost step: its set on (10353 = 1) went out, answered or not.
-        public var sent = false
-
         public init(ok: Bool, result: Int? = nil, stereo: Int? = nil, linkOpenS: Double? = nil) {
             self.ok = ok
             self.result = result
@@ -1268,7 +1263,7 @@ extension SettingsControl {
         }
         // A step for one control link never goes out on another (a re-plug opened a new one since).
         switch step {
-        case .netLogOn(let want), .boost(let want, _), .sceneOn(let want, _), .sceneReenter(let want, _):
+        case .netLogOn(let want), .boost(let want), .sceneOn(let want, _), .sceneReenter(let want, _):
             if want != state.linksOpened {
                 plog("host render test: \(step): the control link is number \(state.linksOpened), not \(want); not sent")
                 return answer
@@ -1324,7 +1319,7 @@ extension SettingsControl {
             answer.ok = a?.result == 0
             // As xreal-spatial-desk: their modules connect before anything else goes out, so their first lines are seen.
             if answer.ok { Thread.sleep(forTimeInterval: 1.5) }
-        case .boost(_, let ask):
+        case .boost:
             guard let before = l.get(ControlWire.boostGet) else {
                 plog("host render test: Frame Rate Boost (10352, read only): no answer; nothing set")
                 return answer
@@ -1344,8 +1339,7 @@ extension SettingsControl {
                     plog("host render test: Frame Rate Boost reads on already, not by this app; left as it is")
                     return answer
                 }
-                plog("host render test: Frame Rate Boost was left on by an earlier run of this test; setting it off"
-                     + (ask ? " (and not on again in this run: start the test once more for that)" : ""))
+                plog("host render test: Frame Rate Boost was left on by an earlier run of this test; setting it off")
                 boostSetByTest = true
                 testBoostOff(l)
                 return answer
@@ -1357,38 +1351,7 @@ extension SettingsControl {
                 boostSetByTest = true
                 testBoostOff(l)
             }
-            guard ask else { return answer }
-            guard !Self.boostLeftOn else {
-                plog("host render test: Frame Rate Boost: an earlier run's off is still not confirmed; not set on in this run")
-                return answer
-            }
-            paceSet()
-            jobsLock.lock()
-            let still = !testOver && run == testRun && !leaving
-            jobsLock.unlock()
-            guard still, !l.closed else {
-                plog("host render test: Frame Rate Boost: the test stopped or the app is quitting while waiting; not set")
-                answer.ok = false
-                return answer
-            }
-            // Before it is sent (an answer may never come back): the end of the test, or the next run, sets it off.
-            Self.boostLeftOn = true
-            boostSetByTest = true
-            let a: ControlWire.Answer? = (try? l.request("Frame Rate Boost on (10353 = 1)") { try ControlWire.boostSetFrame($0, on: true) }) ?? nil
-            lastSetAt = Date()
-            answer.sent = true
-            let after = l.closed ? nil : l.get(ControlWire.boostGet)
-            let readBack: Int? = after.flatMap({ Self.plainFlag($0) })
-            plog("host render test: Frame Rate Boost set on: result \(Self.show(a?.result)); read back: result \(Self.show(after?.result)), value \(Self.show(after?.flag))")
-            answer.result = a?.result
-            answer.ok = a?.result == 0 && readBack == 1
-            // Refused outright and still reading off: nothing was changed, so nothing is noted or put back. (The note
-            // was clear before the ask, or the ask would not have gone out.)
-            if let r = a?.result, r != 0, readBack == 0 {
-                plog("host render test: Frame Rate Boost: the glasses refused the set (result \(r)) and still read off; nothing to put back")
-                Self.boostLeftOn = false
-                boostSetByTest = false
-            }
+            return answer
         case .sceneOn(_, let beforeRecord):
             let age = Date().timeIntervalSince(linkOpenedAt)
             guard age >= HostRenderTestPlan.minUpS else {
@@ -1513,7 +1476,7 @@ extension SettingsControl {
         if held { plog("host render test: over; \(waiting) settings jobs held during it go on now") }
     }
 
-    /// Build 27: Frame Rate Boost off again (10353, an empty request) and read back, if this run set it on: after the
+    /// Build 27: Frame Rate Boost off again (10353, an empty request) and read back, if an earlier run left it on: after the
     /// usual gap between sets, up to boostOffTries times. Off taken with result 0 and read back as a plain off,
     /// boostLeftOn is cleared; else it stays, and the next run of the test sets it off again.
     /// True when an off went out (so the next set waits its gap).

@@ -152,10 +152,6 @@ public enum PoseTiming {
         /// handled with fixed frames, where a slow tilt of the head was smooth and locked (build 25's last run). The
         /// app's drawing reads this; the poses' bytes are as without it. noRoll wins if both are set.
         public var rollByWarp = false
-        /// The host render test only (build 27): Frame Rate Boost is asked for before the poses start, if the glasses
-        /// answer its read with a plain off (SettingsControl's TestStep.boost), and set off again as the test ends.
-        /// Read when a run starts. The poses' bytes are as without it.
-        public var askBoost = false
         /// The host render test only (build 29): the factory's gyro matrix (FactoryCalibration.gyroMatrix, read from
         /// the glasses with 10015) is applied to the raw gyro in the head fusion (HeadFusion.setGyroMatrix), as
         /// Android does. The app sets the fusion; nothing in the pose's bytes says so.
@@ -169,8 +165,7 @@ public enum PoseTiming {
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
                     framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true,
                     noSceneMode: Bool = false, recordVaries: RecordVaries = .all, smallRecordBothEyes: Bool = false,
-                    noRoll: Bool = false, holdTilt: Bool = false, rollByWarp: Bool = false,
-                    askBoost: Bool = false) {
+                    noRoll: Bool = false, holdTilt: Bool = false, rollByWarp: Bool = false) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -188,7 +183,6 @@ public enum PoseTiming {
             self.noRoll = noRoll
             self.holdTilt = holdTilt
             self.rollByWarp = rollByWarp
-            self.askBoost = askBoost
         }
 
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
@@ -214,10 +208,9 @@ public enum PoseTiming {
             let warp: String = rollByWarp ? ", roll by the glasses' warp (frames drawn without it)" : ""
             let roll: String = noRoll ? ", roll left out (level with the head)" : warp
             let tilt: String = holdTilt ? ", tilt held in a turn" : ""
-            let boost: String = askBoost ? ", Frame Rate Boost asked for" : ""
             let gyro: String = factoryGyro ? ", the factory's gyro matrix" : ""
             let gentle: String = gentleTilt ? ", tilt levelled gently" : ""
-            return poses + scene + record + roll + tilt + boost + gyro + gentle
+            return poses + scene + record + roll + tilt + gyro + gentle
         }
     }
 

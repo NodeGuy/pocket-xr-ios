@@ -58,14 +58,29 @@ enum AppInfo {
 /// A plain log, kept in memory for the report and printed for the Simulator and Xcode console.
 enum AppLog {
     private static let lock = NSLock()
+    /// The run's first lines, kept whatever follows: the glasses' first connection and their factory calibration
+    /// come early, and a long run used to push them out of the report.
+    private static var head = [String]()
+    private static let headMax = 120
+    /// The newest lines after the head.
     private static var lines = [String]()
+    private static let linesMax = 400
+    /// Lines between the head and the newest ones, left out of the report (the file has them all).
+    private static var leftOut = 0
     private static let start = Date()
 
     static func line(_ s: String) {
         let stamped = String(format: "%7.2f ", Date().timeIntervalSince(start)) + s
         lock.lock()
-        lines.append(stamped)
-        if lines.count > 400 { lines.removeFirst(lines.count - 400) }
+        if head.count < headMax {
+            head.append(stamped)
+        } else {
+            lines.append(stamped)
+            if lines.count > linesMax {
+                leftOut += lines.count - linesMax
+                lines.removeFirst(lines.count - linesMax)
+            }
+        }
         if let h = file { h.write(Data((stamped + "\n").utf8)) }
         lock.unlock()
         print("PXR " + stamped)
@@ -88,6 +103,7 @@ enum AppLog {
 
     static var text: String {
         lock.lock(); defer { lock.unlock() }
-        return lines.joined(separator: "\n")
+        let gap: [String] = leftOut > 0 ? ["        ... \(leftOut) lines left out here (Send logs has them all) ..."] : []
+        return (head + gap + lines).joined(separator: "\n")
     }
 }

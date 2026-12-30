@@ -24,8 +24,14 @@ public final class GlassesNetLog: @unchecked Sendable {
             // Build 22: why a frame's record or its details were refused (a drop-out), or a frame not shown (a flash).
             + "|bw.decode|Wrong magic|Failed to deserialize|EmbeddedInfoTwin|Failed to get metadata|populate metadata|"
             + "usb_transfer_time|meta data too close|padding color|not shown reason|frame_id inconsistent"
-            // Build 27: whatever the glasses say of Frame Rate Boost's read and set.
-            + "|boost",
+            // Build 27: whatever the glasses say of Frame Rate Boost's read and set (not "boost" alone: the usage
+            // statistics every 10 s name it too).
+            + "|FrameRateBoost"
+            // 31 Dec: who orders an exit from host render, and what came just before. On an Aura (upstream Android's
+            // logs) Dove's FlingerCtrl::SetSceneMode 0 came 4 ms before Flinger's "scene_mode changed", after
+            // StartDpRender and PerceptionRecenter; and the poses' connection logs a keepalive check as it opens.
+            // "SceneMode" also keeps the glasses' own echo of ours (SetGlassesSceneMode), to tell our exit from theirs.
+            + "|SceneMode|DpRender|PerceptionRecenter|keepalive|new connection",
         options: [.caseInsensitive])
 
     /// Whether [line] is one worth keeping.

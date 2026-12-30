@@ -234,9 +234,7 @@ final class HostRenderTest: ObservableObject {
                 + "glasses' own display rate)"
             : "10281 = 1 then empty (scene mode, empty first if it may have been left on; before the record and poses, and "
                 + "once more empty then 1 if host render comes up at 60 Hz)"
-        let boostSends = timing.askBoost
-            ? "; sets 10353 = 1 (Frame Rate Boost on, only if its read answers result 0 and off) and 10353 empty at the end (off again), and first of all if an earlier run of this test left it on"
-            : "; sets 10353 empty (Frame Rate Boost off) only if an earlier run of this test left it on"
+        let boostSends = "; sets 10353 empty (Frame Rate Boost off) only if an earlier run of this test left it on"
         AppLog.line("host render test: start: 3D side by side 3840x1080, \(Int(HostRenderTestPlan.runS)) s of host render. Sends: "
                     + "reads 10273 (3D), 10404 (Spatial Anchor), 10277 (Ultrawide), 10397 and 10400 (the glasses' picture size and "
                     + "distance), 10396/10397 where the settings read the size; sets 10274 = 1 (3D, only if not in it), 10280 = 1 then "
@@ -412,28 +410,12 @@ final class HostRenderTest: ObservableObject {
         }
         guard healthy() else { return }
 
-        // 3b. Build 27: Frame Rate Boost read (the glasses' log names what the read ran), and set on only if asked
-        // and the read answered a plain off. Set off again as the test ends, before its scene mode 0.
-        if timing.askBoost { status = L("Asking for Frame Rate Boost…") }
-        if let b = await GlassesControl.shared.testStep(.boost(link: links, ask: timing.askBoost), timeoutS: 25) {
-            if timing.askBoost {
-                let boostSaid: String = b.ok ? "set on and read back on"
-                    : (b.sent ? "set on was sent but not confirmed (the lines above): it may or may not be on"
-                              : "not sent (the lines above say why); the test goes on without it")
-                AppLog.line("host render test: Frame Rate Boost " + boostSaid)
-                // Whatever it did to the display: the screen's mode again, a moment after.
-                try? await Task.sleep(nanoseconds: 1_500_000_000)
-                logScreen()
-            }
-        } else {
+        // 3b. Build 27: Frame Rate Boost read (the glasses' log names what the read ran). Never set on now (asked for
+        // with Anchor off it blacked the picture); set off only if a run of builds 27 to 30 left it on.
+        if await GlassesControl.shared.testStep(.boost(link: links), timeoutS: 25) == nil {
             AppLog.line("host render test: Frame Rate Boost: no answer from the settings thread; the test goes on")
         }
-        guard healthy() else {
-            if timing.askBoost {
-                AppLog.line("host render test: the run ends after Frame Rate Boost's step (\(stopWhy ?? "no reason noted")); if it was set on, see whether the display or the control link changed with it")
-            }
-            return
-        }
+        guard healthy() else { return }
 
         // 4. Android's 30 s guard, from the control link's age.
         guard let age = await GlassesControl.shared.testStep(.linkAge, timeoutS: 10), let open = age.linkOpenS else {
@@ -1008,13 +990,14 @@ final class HostRenderTest: ObservableObject {
         GlassesControl.shared.endTest()
         // The full record back on screen (the next frames) before scene mode 0, as host render has always been left.
         try? await Task.sleep(nanoseconds: 100_000_000)
-        // Scene mode 0 first, with the record still drawn, as xreal-spatial-desk and Android leave host render; the settings
+        // Scene mode 0 with the record still drawn, as xreal-spatial-desk leaves host render (upstream Android stopped its
+        // records first, then sent scene mode 0; its version never held on a 1S, so not followed here); the settings
         // thread sends it only if scene mode 1 may have been taken or the poses alone ran host render on this control
         // link, then turns the glasses' log off.
         // With scene mode 1 never sent the poses alone started host render: scene mode 0 goes out all the same.
         let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries,
                                                                  posesOnLink: streaming && !sceneAsked ? links : nil),
-                                                         timeoutS: timing.askBoost ? 45 : 30) // Frame Rate Boost's off comes first
+                                                         timeoutS: 45) // an unconfirmed Frame Rate Boost off may come first
         let posesOnly = "scene mode 1 was never sent, and the glasses leave host render when the record and the poses stop"
         if let off, let r = off.result {
             AppLog.line("host render test: scene mode 0 answered, result \(r)")

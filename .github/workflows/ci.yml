@@ -34,7 +34,9 @@ jobs:
         run: bash scripts/gen-moonlight.sh
 
       - name: Core unit tests
-        run: swift test 2>&1 | tail -20
+        run: |
+          set -o pipefail
+          swift test 2>&1 | tail -20
 
       - name: Core checks
         run: |

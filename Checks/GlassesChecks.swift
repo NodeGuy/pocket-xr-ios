@@ -316,9 +316,10 @@ private func controlWireChecks() {
     let rangeRead: [UInt8]? = try? ControlWire.rpc(ControlWire.sizeRange, id)
     check(rangeRead == hexBytes("28 9c 00 00 00 06 80 00 00 01 1a 00"), "the size range read (10396)")
 
-    // What must never be sent is refused: EDID (10078 read, 10079 set), firmware (10325 to 10328), duty (10065, 10066).
-    // (10281 was here as an unknown id until it became host render's scene mode, proven by xreal-spatial-desk on a 1S.)
-    for forbidden in [10078, 10079, 10325, 10326, 10327, 10328, 10065, 10066, 12345] {
+    // What must never be sent is refused: the display mode's set (10079), firmware (10325 to 10328), duty (10065,
+    // 10066). (10281 was here as an unknown id until it became host render's scene mode, proven by xreal-spatial-desk
+    // on a 1S; 10078, the display mode's read, was here until the host render test read it, read only.)
+    for forbidden in [10079, 10325, 10326, 10327, 10328, 10065, 10066, 12345] {
         let frame: [UInt8]? = try? ControlWire.rpc(forbidden, id)
         check(frame == nil, "message \(forbidden) is refused")
     }
@@ -326,6 +327,9 @@ private func controlWireChecks() {
     for wanted in [10273, 10274, 10277, 10278, 10279, 10284, 10396, 10397, 10398, 10404, 10405, 10421] {
         check(ControlWire.sendable.contains(wanted), "message \(wanted) may be sent")
     }
+    // The display mode may be read (10078) but never set (10079: forbidden even if it were on the allow list).
+    check(ControlWire.sendable.contains(10078), "message 10078 (the display mode's read) may be sent")
+    check(ControlWire.forbidden.contains(10079), "message 10079 (the display mode's set) is forbidden outright")
     // So may host render's scene mode: { 1: 1 } on, an empty request off (xreal-spatial-desk's hostrender.py).
     check(ControlWire.sendable.contains(10281), "message 10281 (host render's scene mode) may be sent")
     let sceneOn: [UInt8]? = try? ControlWire.sceneModeFrame(id, on: true)

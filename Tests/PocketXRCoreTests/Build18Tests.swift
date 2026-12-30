@@ -447,13 +447,24 @@ final class Build27Tests: XCTestCase {
         XCTAssertFalse(GlassesNetLog.keeps("[DEBUG] [Dove] Sample temperature"))
     }
 
-    func testTheOptionSaysSoAndIsOffUnlessAsked() {
-        var o = PoseTiming.Options()
-        XCTAssertFalse(o.askBoost)
-        XCTAssertFalse(PoseTiming.Options.baseline.askBoost)
-        XCTAssertFalse(o.description.contains("Boost"))
-        o.askBoost = true
-        XCTAssertTrue(o.description.contains("Frame Rate Boost asked for"))
+    /// The lines that say who ordered an exit from host render, and what came just before, are kept.
+    func testTheLinesAroundAnExitAreKept() {
+        XCTAssertTrue(GlassesNetLog.keeps("[2027-01-25 00:00:35.850] [912] [DEBUG] [Dove] FlingerCtrl::SetSceneMode 1"))
+        XCTAssertTrue(GlassesNetLog.keeps("[DEBUG] [Dove] GlassesExecuteInterface::SetGlassesSceneMode 0"))
+        XCTAssertTrue(GlassesNetLog.keeps("[INFO] [Flinger] StopDpRender"))
+        XCTAssertTrue(GlassesNetLog.keeps("[INFO] [Flinger] StartDpRender 3840x1080@60fps"))
+        XCTAssertTrue(GlassesNetLog.keeps("[Dove] PerceptionRecenter error: 4"))
+        XCTAssertTrue(GlassesNetLog.keeps("[INFO] [Leopard] check keepalive 3 false"))
+        XCTAssertTrue(GlassesNetLog.keeps("[INFO] [Leopard] LeopardServer new connection(3)!"))
+        // The usage statistics every 10 s name "boost" too; not kept.
+        XCTAssertFalse(GlassesNetLog.keeps("[DEBUG] [Dove] UsageStatsCtrl::UpdateData 2d_to_3d gentle/balanced/strong/boost:0/0/0/0"))
+    }
+
+    /// Frame Rate Boost can no longer be asked for (asked for with Anchor off it blacked the picture), and the
+    /// options never mention it.
+    func testTheOptionsNeverAskForBoost() {
+        XCTAssertFalse(PoseTiming.Options().description.contains("Boost"))
+        XCTAssertFalse(PoseTiming.Options.baseline.description.contains("Boost"))
     }
 }
 

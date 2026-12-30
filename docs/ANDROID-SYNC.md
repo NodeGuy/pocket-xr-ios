@@ -14,7 +14,7 @@ tried on an iPhone or iPad with glasses yet**.
 |---|---|---|
 | 1.6.28 | Recenter puts windows where you look, at any nod (no 15 degree rule) | Done (HeadFusion.recentreTiltMinDeg 0) |
 | 1.6.32 | Recenter lying back keeps the windows upright | Done (a half turn when the head is past straight up) |
-| 1.6.33 | Gravity levels the view gently while the start's check waits | Not needed: iOS fusion always levels from gravity |
+| 1.6.33 | Gravity levels the view gently while the start's check waits | Not needed while iOS levels from gravity at 1.0 a second; needed once it levels gently (as the host render test has since build 30) |
 | 1.6.20, 1.6.23 | Known models' axes never changed by the gravity check | Not needed: the user's pick already wins over gravity on iOS |
 | 1.6.24 | One Pro and One Pro+ start from their usual sensor tilt | Done: separate picks in the setup check, with each one's mount |
 | 1.6.12, 1.6.17 | Taps on the glasses, with a sensitivity slider | Done (TapReader, from the Mac) |
