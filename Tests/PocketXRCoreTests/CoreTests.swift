@@ -38,7 +38,8 @@ final class HeadFusionTests: XCTestCase {
     func testAStillHeadLooksAheadAndLearnsItsBias() {
         let f = HeadFusion(axes: .aura)
         var t: UInt64 = 0
-        feed(f, seconds: 3, gyro: SIMD3(0, 0.5 * .pi / 180, 0), start: &t)
+        // Build 33: a static window is four seconds (and the chunk that closes it).
+        feed(f, seconds: 4.2, gyro: SIMD3(0, 0.5 * .pi / 180, 0), start: &t)
         XCTAssertTrue(f.biasReady)
         let before = f.view().yaw
         feed(f, seconds: 5, gyro: SIMD3(0, 0.5 * .pi / 180, 0), start: &t)

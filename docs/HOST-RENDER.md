@@ -383,17 +383,36 @@ in a turn then ran on a gyro with its offset still in). Which of these it was is
   `target_q_right_display`) as a turn about x, y and z. Nothing in the tracking changes by the read.
 - **The gyro's offset is logged** as the poses start and as the test ends ("the gyro's offset ...": measured, in how
   many still spells and how many of them since the sensor stream last opened; from the one saved last time; or not
-  known), and when two still seconds first measure it ("probe: the gyro's offset measured ..."). The head tracking
+  known), and when four still seconds first measure it ("probe: the gyro's offset measured ..."). The head tracking
   outlives a re-plug within one run of the app, so an offset measured before a re-plug is still in use after it.
 - **The gyro's offset is kept between runs of the app** (per kind of glasses: the Aura's axes or the One family's)
-  and the tracking starts from it until two still seconds measure it afresh. This is in the app's tracking
+  and the tracking starts from it until four still seconds measure it afresh. This is in the app's tracking
   everywhere, not only the test. Before, a fresh start ran on the raw gyro until then: a tilt held in a turn drifts
   by the whole offset, and outside a hold the accelerometer holds the tilt off by the offset over its gain. It is
-  saved only once two still spells one after the other agree within 0.1 deg/s: the still check takes up to 3 deg/s on
-  a One, so one spell alone may be a slow steady turn (a steady turn of four seconds or more still passes, and lasts
-  until two later spells agree). Known and left: every One family pair shares one saved offset,
-  and one learnt with the wrong axes picked is saved under the other kind's name; either lasts until two still
-  seconds.
+  saved only once two still spells one after the other agree within 0.1 deg/s: one spell alone may be a slow steady
+  turn. Known and left: every One family pair shares one saved offset, and one learnt with the wrong axes picked is
+  saved under the other kind's name; either lasts until four still seconds if it is within 0.11 deg/s of the truth,
+  eight in one unbroken still spell if it is further off.
+- **Build 33: the offset is learnt as Android learns it** (its StaticDetector), after build 32's three minute run on a
+  1S drifted sideways: the old test (four quiet half seconds in a row, the first spell taken whole and each later one
+  halfway) took a worn head's slow motion for the offset (y -0.45 deg/s in the first spell, swings of 0.3 to 0.4 deg/s
+  later). Now only a window of four seconds counts as still: each gyro axis within 1.1 deg/s peak to peak (50 Hz low
+  pass; the limit is measured, up to 1.7 deg/s, for a gyro whose own noise is over it with the accelerometer steady),
+  the accelerometer within 1 % of gravity, and the window's four one-second parts agreeing on the mean rate within
+  0.029 deg/s (Android has two halves within 0.017; a slow yaw sway of 0.5 deg/s passed those now and then). A window
+  within 0.11 deg/s of a measured offset moves it by at most 0.03 deg/s a second (60 s time constant). With nothing
+  saved, the first window replaces the offset; a saved one is replaced by a window within 0.11 deg/s of it, or else by
+  two windows that share no time and agree with each other within one unbroken still spell (eight still seconds; any
+  window that is not still in between drops the first); and two such windows that agree with each other but not with
+  a measured offset are taken afresh ("measured afresh" in the log), the way out of a wrong first window. A very slow
+  yaw sway (0.03 to 0.05 Hz, 0.3 to 0.5 deg/s) passes the detector near its crests in some phases; its slopes between
+  crests are not still, so the unbroken spell is what keeps it out (kept across them, the next crest the same way
+  confirmed a window 0.28 deg/s out). Accepted: a turn held steady to a hundredth of a degree a second for eight
+  seconds reads as an offset to the gyro alone, so glasses resting through a train's curve or a banked airliner turn
+  (0.3 to 1.1 deg/s, the accelerometer steady) can take it in; eight still seconds in straight motion take it back
+  out. The still spells counted in the logs are such windows that share no time. A head that is worn is rarely this still, so on the head the offset mostly stays the
+  saved one. Offsets are saved under new keys; one saved by build 32 or earlier (the old still check's) is still
+  started from, said so in the log, and replaced by the first offset measured, which is saved at once.
 - **"Gyro calibration: The factory's"** (off unless chosen): the calibration's gyro matrix on the raw gyro before the
   axes, as Android applies it, if every term is within 0.05 of the identity. For build 28's degree or two after quick
   turns: its line ("the tracking's tilt against the accelerometer ...") with and without says whether the matrix takes

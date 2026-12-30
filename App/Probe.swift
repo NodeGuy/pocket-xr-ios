@@ -181,25 +181,33 @@ final class Probe: @unchecked Sendable {
     }
 
     private var gyroMatrix: [Double]?
-    /// The still spells already seen, of which fusion, the offset then, and whether its saving has been logged (the
-    /// sensor stream's thread only).
+    /// The still spells already seen, of which fusion, the offset then, whether its saving has been logged, and the
+    /// fusion's fresh measurements (HeadFusion.BiasState.remeasures) then (the sensor stream's thread only).
     /// The fusion itself is held, not its address: a later fusion could be given a freed one's.
-    private var biasSeen: (rests: Int, fusion: HeadFusion?, radS: SIMD3<Double>, said: Bool) = (0, nil, SIMD3(0, 0, 0), false)
+    private var biasSeen: (rests: Int, fusion: HeadFusion?, radS: SIMD3<Double>, said: Bool, remeasures: Int) =
+        (0, nil, SIMD3(0, 0, 0), false, 0)
+    /// Build 33: the fusion whose offset was started from one saved by build 32 or earlier (the old still check's),
+    /// nil for none (under [lock]).
+    private var legacySeedOf: HeadFusion?
     /// Two still spells one after the other agree when the offset moved by less than this on every axis, rad/s (0.1
-    /// deg/s; the second spell counts half, so the spell itself read within 0.2 of the first).
+    /// deg/s). Since build 33 a later spell only goes into the offset within HeadFusion.biasTrust of it (0.11 deg/s)
+    /// and moves it by HeadFusion.biasStepPerS a second at most, so a second spell all but always agrees: what the
+    /// saving waits for is two still spells of four seconds that share no time, the second confirming the first.
     private static let biasAgreeRadS = 0.1 * Double.pi / 180
 
     /// Build 29: the gyro's offset in the fusion now (HeadFusion.biasState), and how many of its still spells came
-    /// since the sensor stream last opened (the fusion outlives a re-plug of the glasses).
-    func biasState() -> (state: HeadFusion.BiasState, sinceOpen: Int) {
+    /// since the sensor stream last opened (the fusion outlives a re-plug of the glasses). Build 33: and whether it was
+    /// started from an offset saved by build 32 or earlier.
+    func biasState() -> (state: HeadFusion.BiasState, sinceOpen: Int, legacySeed: Bool) {
         lock.lock()
         let f = fusion
         let at = biasAtOpen
+        let legacy: Bool = legacySeedOf === f
         lock.unlock()
         let b = f.biasState
         // A fusion made since the stream opened (other axes) has all its spells since then.
         let since: Int = at.fusion === f ? max(0, b.rests - at.rests) : b.rests
-        return (b, since)
+        return (b, since, legacy)
     }
 
     /// The fusion's still spells when the sensor stream last opened, and which fusion.
@@ -216,44 +224,80 @@ final class Probe: @unchecked Sendable {
     private var streamLastAt = -Double.infinity
 
     /// Build 29: the gyro's offset is kept between runs of the app, per kind of glasses (the fusion's axes), and the
-    /// fusion starts from it (HeadFusion.seedBias) until the head has been still for two seconds. A fresh fusion
+    /// fusion starts from it (HeadFusion.seedBias) until the head has been still for four seconds. A fresh fusion
     /// otherwise runs on the raw gyro until then, which a head that is worn may take minutes to give.
-    private static func biasKey(_ a: HeadFusion.Axes) -> String { a == .aura ? "PXRGyroBiasAura" : "PXRGyroBiasOne" }
+    /// Build 33: saved under new keys; the old keys hold what build 32 and earlier saved, learnt by the old still check
+    /// (build 32's own run saved one a worn head's slow turn had moved), and are read only when there is no new one.
+    private static func biasKey(_ a: HeadFusion.Axes) -> String { a == .aura ? "PXRGyroBiasAura33" : "PXRGyroBiasOne33" }
+    private static func legacyBiasKey(_ a: HeadFusion.Axes) -> String { a == .aura ? "PXRGyroBiasAura" : "PXRGyroBiasOne" }
 
-    private static func seedBias(_ f: HeadFusion, axes a: HeadFusion.Axes) {
-        guard let v = UserDefaults.standard.array(forKey: biasKey(a)) as? [Double], v.count == 3 else { return }
-        if f.seedBias(SIMD3(v[0], v[1], v[2])) {
-            let k: Double = 180 / Double.pi
-            let x: Double = v[0] * k
-            let y: Double = v[1] * k
-            let z: Double = v[2] * k
-            AppLog.line(String(format: "probe: the gyro's offset starts from the one saved last time, x %+.3f, y %+.3f, z %+.3f deg/s, until two still seconds measure it afresh", x, y, z))
+    private static func savedBias(forKey key: String) -> SIMD3<Double>? {
+        guard let v = UserDefaults.standard.array(forKey: key) as? [Double], v.count == 3 else { return nil }
+        return SIMD3(v[0], v[1], v[2])
+    }
+
+    /// Starts [f]'s offset from the one saved for [a]. Nil if none was taken; else whether it was the old still
+    /// check's (saved by build 32 or earlier).
+    private static func seedBias(_ f: HeadFusion, axes a: HeadFusion.Axes) -> Bool? {
+        var legacy = false
+        var saved: SIMD3<Double>? = savedBias(forKey: biasKey(a))
+        if saved == nil {
+            saved = savedBias(forKey: legacyBiasKey(a))
+            legacy = saved != nil
         }
+        guard let v = saved, f.seedBias(v) else { return nil }
+        let d: SIMD3<Double> = f.biasState.radS * (180 / Double.pi)
+        let source: String = legacy ? " (saved by build 32 or earlier, by the old still check)" : ""
+        let value: String = String(format: "x %+.3f, y %+.3f, z %+.3f deg/s", d.x, d.y, d.z)
+        AppLog.line("probe: the gyro's offset starts from the one saved last time\(source), \(value), until four still seconds measure it afresh (eight if they read it more than 0.11 deg/s apart)")
+        return legacy
     }
 
     /// A still spell has gone into the offset [b] of the fusion [id]. The first for that fusion is logged. Each later
     /// one that agrees with the offset before it is saved for the next run: one spell alone may be a slow steady
-    /// turn that the still check took for the gyro's offset (it takes up to 3 deg/s on a One), and saved, that would
-    /// start every later run wrong.
+    /// turn that the still check took for the gyro's offset (since build 33 only a turn steady to a few hundredths of
+    /// a degree a second for four seconds passes it, and a fusion with nothing saved still takes its first spell
+    /// whole), and saved, that would start every later run wrong.
+    /// Build 33: a fusion started from the old still check's offset saves its first measured one at once: that is
+    /// confirmed already (a window within 0.11 deg/s of the saved one, or two windows four seconds apart in one
+    /// unbroken still spell that agree), and the old one is worse than it. A fresh measurement (two such windows that
+    /// agreed with each other but not with the offset) is logged, and saved once a spell after it agrees.
     private func noteBias(_ b: HeadFusion.BiasState, fusion f: HeadFusion, axes a: HeadFusion.Axes, sinceOpenS: Double) {
         let d: SIMD3<Double> = b.radS * (180 / Double.pi)
         let value: String = String(format: "x %+.3f, y %+.3f, z %+.3f deg/s", d.x, d.y, d.z)
+        let finite: Bool = b.radS.x.isFinite && b.radS.y.isFinite && b.radS.z.isFinite
         if f !== biasSeen.fusion {
-            AppLog.line(String(format: "probe: the gyro's offset measured in two still seconds, %.1f s after the sensor stream opened: ", sinceOpenS) + value)
-            biasSeen = (b.rests, f, b.radS, false)
+            AppLog.line(String(format: "probe: the gyro's offset measured in four still seconds, %.1f s after the sensor stream opened: ", sinceOpenS) + value)
+            lock.lock()
+            let legacy: Bool = legacySeedOf === f
+            lock.unlock()
+            var said = false
+            if legacy, finite {
+                UserDefaults.standard.set([b.radS.x, b.radS.y, b.radS.z], forKey: Probe.biasKey(a))
+                said = true
+                AppLog.line("probe: the gyro's offset, \(value), saved for the next run at once (the one it started from was saved by build 32 or earlier, by the old still check)")
+            }
+            biasSeen = (b.rests, f, b.radS, said, b.remeasures)
+            return
+        }
+        if b.remeasures != biasSeen.remeasures {
+            let was: SIMD3<Double> = biasSeen.radS * (180 / Double.pi)
+            AppLog.line(String(format: "probe: the gyro's offset measured afresh, eight still seconds agreeing with each other but not with x %+.3f, y %+.3f, z %+.3f deg/s: ", was.x, was.y, was.z) + value)
+            // Saved again (and said so) once a spell after it agrees.
+            biasSeen = (b.rests, f, b.radS, false, b.remeasures)
             return
         }
         let moved: SIMD3<Double> = b.radS - biasSeen.radS
         let agrees: Bool = abs(moved.x) < Probe.biasAgreeRadS && abs(moved.y) < Probe.biasAgreeRadS && abs(moved.z) < Probe.biasAgreeRadS
         var said = biasSeen.said
-        if agrees, b.radS.x.isFinite, b.radS.y.isFinite, b.radS.z.isFinite {
+        if agrees, finite {
             UserDefaults.standard.set([b.radS.x, b.radS.y, b.radS.z], forKey: Probe.biasKey(a))
             if !said {
                 said = true
                 AppLog.line("probe: the gyro's offset, \(value), saved for the next run (two still spells agree)")
             }
         }
-        biasSeen = (b.rests, f, b.radS, said)
+        biasSeen = (b.rests, f, b.radS, said, b.remeasures)
     }
 
     /// The last recentre's tilt (Android 1.6.41): the wallpaper is drawn with it taken back off, so it stays level.
@@ -278,7 +322,7 @@ final class Probe: @unchecked Sendable {
             fusion.setTiltHold(rateDegS: tiltHoldDegS)
             fusion.setGentlePull(gentlePull)
             fusion.setGyroMatrix(gyroMatrix)
-            Probe.seedBias(fusion, axes: a)
+            if let legacy = Probe.seedBias(fusion, axes: a) { legacySeedOf = legacy ? fusion : nil }
             pose = Probe.makePose(fusion)
             state.yawMinDeg = 0
             state.yawMaxDeg = 0
@@ -417,10 +461,11 @@ final class Probe: @unchecked Sendable {
         streamSamples = 0
         streamLastAt = -Double.infinity
         lock.unlock()
-        Probe.seedBias(fresh, axes: freshAxes)
+        let seededLegacy: Bool? = Probe.seedBias(fresh, axes: freshAxes)
         let restsAtOpen: Int = fresh.biasState.rests
         lock.lock()
         biasAtOpen = (restsAtOpen, fresh)
+        if let legacy = seededLegacy { legacySeedOf = legacy ? fresh : nil }
         lock.unlock()
         var windowStart = ProcessInfo.processInfo.systemUptime
         let opened = windowStart

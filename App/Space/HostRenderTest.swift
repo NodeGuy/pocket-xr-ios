@@ -465,7 +465,8 @@ final class HostRenderTest: ObservableObject {
         pullAtStart = Probe.shared.pullSteps()
         setFactoryGyro(timing.factoryGyro)
         let biasAtStart = Probe.shared.biasState()
-        AppLog.line(HostRenderTestPlan.biasLine(biasAtStart.state, sinceOpen: biasAtStart.sinceOpen, when: "as the poses start"))
+        AppLog.line(HostRenderTestPlan.biasLine(biasAtStart.state, sinceOpen: biasAtStart.sinceOpen, when: "as the poses start",
+                                                legacySeed: biasAtStart.legacySeed))
         tiltHoldAtStart = Probe.shared.tiltHold()
         let measured = Probe.shared.tiltReleases()
         tiltReleasesAtStart = (measured.all, measured.fusion)
@@ -1040,7 +1041,8 @@ final class HostRenderTest: ObservableObject {
         }
         tiltReleasesAtStart = nil
         let biasAtEnd = Probe.shared.biasState()
-        AppLog.line(HostRenderTestPlan.biasLine(biasAtEnd.state, sinceOpen: biasAtEnd.sinceOpen, when: "as the test ends"))
+        AppLog.line(HostRenderTestPlan.biasLine(biasAtEnd.state, sinceOpen: biasAtEnd.sinceOpen, when: "as the test ends",
+                                                legacySeed: biasAtEnd.legacySeed))
         if let began = pullAtStart {
             let now = Probe.shared.pullSteps()
             let followed: Int = now.followed - began.followed

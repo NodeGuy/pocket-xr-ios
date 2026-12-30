@@ -646,9 +646,11 @@ final class Build29Tests: XCTestCase {
         let saved = SIMD3<Double>(0.01, -0.02, 0.005)
         XCTAssertTrue(f.seedBias(saved))
         XCTAssertEqual(f.biasState, HeadFusion.BiasState(ready: false, seeded: true, radS: saved, rests: 0))
-        // Still for 2.5 s with another offset on the raw gyro: the first two still seconds replace the saved one whole.
+        // Still for 8.2 s with another offset on the raw gyro, further from the saved one than biasTrust: the first
+        // static window (four still seconds, build 33) is held, and replaces the saved one once a second that shares
+        // no time with it agrees (their mean; the same here).
         var t: UInt64 = 1_000_000
-        for _ in 0..<2500 {
+        for _ in 0..<8200 {
             f.report(ImuSample(timestampNs: t, gyro: SIMD3(0.02, 0.01, -0.01), accel: SIMD3(0, -9.8, 0)), arrived: Double(t) / 1e9)
             t += 1_000_000
         }
@@ -701,9 +703,9 @@ final class Build29Tests: XCTestCase {
         let measured = HeadFusion.BiasState(ready: true, seeded: false, radS: SIMD3(0.01, 0, -0.01), rests: 3)
         let m = HostRenderTestPlan.biasLine(measured, sinceOpen: 1, when: "as the poses start")
         XCTAssertEqual(m, "host render test: the gyro's offset as the poses start: x +0.573, y +0.000, z -0.573 deg/s; "
-                       + "measured in 3 still spells of two seconds, 1 of them since the sensor stream last opened")
+                       + "measured in 3 still spells of four seconds, 1 of them since the sensor stream last opened")
         let once = HeadFusion.BiasState(ready: true, seeded: false, radS: SIMD3(0, 0, 0), rests: 1)
-        XCTAssertTrue(HostRenderTestPlan.biasLine(once, sinceOpen: 0, when: "now").contains("measured in 1 still spell of two seconds, 0 of them since"))
+        XCTAssertTrue(HostRenderTestPlan.biasLine(once, sinceOpen: 0, when: "now").contains("measured in 1 still spell of four seconds, 0 of them since"))
         let seeded = HeadFusion.BiasState(ready: false, seeded: true, radS: SIMD3(0.01, 0, -0.01), rests: 0)
         XCTAssertTrue(HostRenderTestPlan.biasLine(seeded, sinceOpen: 0, when: "as the test ends").contains("z -0.573 deg/s, the one saved last time; not measured yet"))
         let none = HeadFusion.BiasState(ready: false, seeded: false, radS: SIMD3(0, 0, 0), rests: 0)
@@ -782,5 +784,434 @@ final class Build30Tests: XCTestCase {
                        + "(25%: 0.3 a second with the head quiet and 0.02 with it moving, in place of 1.0)")
         XCTAssertTrue(HostRenderTestPlan.pullLine(followed: 2000, gentle: 0, asked: true).hasSuffix("; asked for but never used: the gyro's offset was not known"))
         XCTAssertTrue(HostRenderTestPlan.pullLine(followed: 2000, gentle: 0, asked: false).hasSuffix("; not asked for"))
+    }
+}
+
+/// Build 33: the gyro's offset learnt from static windows only (Android's StaticDetector and staticStep), with a far
+/// window held until a second agrees.
+final class Build33Tests: XCTestCase {
+    private static let deg = Double.pi / 180
+    /// The 1S's factory gyro_std: rad/s a sample at 1 kHz.
+    private static let gyroStd = 0.0011
+
+    /// A seeded normal source, so each run reads the same.
+    private struct Gauss {
+        var state: UInt64
+        mutating func uniform() -> Double {
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            return (Double(state >> 11) + 0.5) / 9007199254740992.0
+        }
+        mutating func next() -> Double { (-2 * log(uniform())).squareRoot() * cos(2 * Double.pi * uniform()) }
+        mutating func vector(_ sd: Double) -> SIMD3<Double> { SIMD3(next(), next(), next()) * sd }
+    }
+
+    /// Glasses reporting at 1 kHz: the gyro is given in the fusion's axes (x right, y up, z back) and turned into the
+    /// glasses' raw axes (y and z negated on a One); the accelerometer reads gravity, [accelExtra] and noise.
+    private final class Rig {
+        let f: HeadFusion
+        let sign: SIMD3<Double>
+        var t: UInt64 = 1_000_000
+        var noise = Gauss(state: 33)
+        var gyroSd = Build33Tests.gyroStd
+        var accelSd = 0.01
+        var accelExtra: (Double) -> SIMD3<Double> = { _ in .zero }
+        private var n = 0
+        var seconds: Double { Double(n) / 1000 }
+
+        init(axes: HeadFusion.Axes = .one) {
+            f = HeadFusion(axes: axes)
+            sign = axes == .one ? SIMD3(1, -1, -1) : SIMD3(1, 1, 1)
+        }
+
+        /// [s] seconds of reports whose rate at time [tS] (since the rig began) is [rate](tS) plus noise.
+        func run(_ s: Double, rate: (Double) -> SIMD3<Double>) {
+            for _ in 0..<Int((s * 1000).rounded()) {
+                let g = (rate(seconds) + noise.vector(gyroSd)) * sign
+                let a = (SIMD3<Double>(0, 9.81, 0) + accelExtra(seconds) + noise.vector(accelSd)) * sign
+                f.report(ImuSample(timestampNs: t, gyro: g, accel: a), arrived: Double(t) / 1e9)
+                t += 1_000_000
+                n += 1
+            }
+        }
+    }
+
+    /// The offset the 1S had saved before build 32's run, deg/s in the fusion's axes.
+    private static let saved = SIMD3<Double>(0.208, -0.032, -0.056) * deg
+
+    private static func length(_ v: SIMD3<Double>) -> Double { (v * v).sum().squareRoot() }
+
+    private func assertNear(_ a: SIMD3<Double>, _ b: SIMD3<Double>, degS: Double, _ why: String = "",
+                            file: StaticString = #filePath, line: UInt = #line) {
+        for i in 0..<3 {
+            XCTAssertEqual(a[i] / Self.deg, b[i] / Self.deg, accuracy: degS, why, file: file, line: line)
+        }
+    }
+
+    func testTrueStillnessIsLearntInFourSecondsAndRecentresOnce() {
+        let rig = Rig()
+        let b = Self.saved
+        rig.run(3.9) { _ in b }
+        XCTAssertFalse(rig.f.biasReady, "no window of four seconds yet")
+        XCTAssertEqual(rig.f.recentres, 1, "only the first sample's")
+        rig.run(0.2) { _ in b }
+        let s = rig.f.biasState
+        XCTAssertTrue(s.ready)
+        XCTAssertFalse(s.seeded)
+        XCTAssertEqual(s.rests, 1)
+        // The window's mean of 4000 samples: 0.0011 / sqrt(4000) rad/s, 0.001 deg/s, of noise.
+        assertNear(s.radS, b, degS: 0.005)
+        XCTAssertEqual(rig.f.recentres, 2, "the first offset, inside firstRecentreS, recentres")
+        // Ten more still seconds: windows that share no time count once each (at 8 and 12 s), and it stays put.
+        rig.run(10) { _ in b }
+        let later = rig.f.biasState
+        XCTAssertEqual(later.rests, 3)
+        XCTAssertEqual(later.remeasures, 0)
+        XCTAssertFalse(later.pending)
+        assertNear(later.radS, b, degS: 0.005)
+        XCTAssertEqual(rig.f.recentres, 2, "only the first offset recentres")
+    }
+
+    func testASlowSteadyTurnIsNotLearntUnlessItHoldsForTwoSeparateWindows() {
+        let rig = Rig()
+        let b = Self.saved
+        rig.run(4.2) { _ in b }
+        let known = rig.f.biasState
+        XCTAssertTrue(known.ready)
+        // A head turning steadily at 0.4 deg/s about its up axis: every window is static by the gyro's peak to peak,
+        // the accelerometer and its parts, but 0.007 rad/s from the offset (biasTrust 0.002). The windows that end
+        // just as the turn begins hold a sample or two of it and may still nudge it (a 600th of almost nothing).
+        let turn: (Double) -> SIMD3<Double> = { _ in b + SIMD3(0, 0.4 * Self.deg, 0) }
+        rig.run(1, rate: turn)
+        let turning = rig.f.biasState
+        XCTAssertLessThan(Self.length(turning.radS - known.radS), 1e-6)
+        // For 7.5 s in all: its windows overlap the first one held, so none confirms it.
+        rig.run(6.5, rate: turn)
+        let after = rig.f.biasState
+        XCTAssertEqual(after.radS, turning.radS, "the offset does not move at all")
+        XCTAssertEqual(after.remeasures, 0)
+        XCTAssertTrue(after.pending)
+        XCTAssertEqual(rig.f.view().yaw / Self.deg, 3, accuracy: 0.1, "so the turn is drawn")
+        // Still again: windows that agree with the offset drop the held one.
+        rig.run(4.2) { _ in b }
+        XCTAssertFalse(rig.f.biasState.pending)
+        assertNear(rig.f.biasState.radS, b, degS: 0.005)
+        // A turn held steady to a hundredth of a degree a second for eight seconds reads, to the gyro alone, as an
+        // offset that changed: two windows that share no time agree, and are taken afresh (no recentre for it).
+        let recentres = rig.f.recentres
+        rig.run(8.5, rate: turn)
+        let taken = rig.f.biasState
+        XCTAssertEqual(taken.remeasures, 1)
+        assertNear(taken.radS, turn(0), degS: 0.005)
+        XCTAssertEqual(rig.f.recentres, recentres)
+    }
+
+    func testASwayIsNotStatic() {
+        // 0.5 deg/s at 0.3 Hz about the up axis: peak to peak 1.0 deg/s and the noise, just under the gate, and the
+        // accelerometer untouched; Android's two halves agree on it now and then, the four parts never.
+        for phase in [0.0, 1.3, 2.6, 3.9, 5.2] {
+            let rig = Rig()
+            rig.noise = Gauss(state: 33 + UInt64(phase * 10))
+            let sway: (Double) -> SIMD3<Double> = { tS in
+                Self.saved + SIMD3(0, 0.5 * Self.deg * sin(2 * Double.pi * 0.3 * tS + phase), 0)
+            }
+            rig.run(30, rate: sway)
+            XCTAssertFalse(rig.f.biasReady, "phase \(phase): never taken as the offset")
+            XCTAssertFalse(rig.f.biasState.pending, "phase \(phase): not even held")
+            // With the offset known, the sway moves it not at all either.
+            let known = Rig()
+            known.run(4.2) { _ in Self.saved }
+            let was = known.f.biasState
+            known.run(1) { tS in sway(tS - 4.2) }
+            let swaying = known.f.biasState
+            // Windows that end as the sway begins hold only its first tenths and may nudge it (by a 600th of their
+            // small difference each).
+            XCTAssertLessThan(Self.length(swaying.radS - was.radS), 1e-6, "phase \(phase)")
+            known.run(29) { tS in sway(tS - 4.2) }
+            XCTAssertEqual(known.f.biasState.radS, swaying.radS, "phase \(phase)")
+        }
+        // Twice as large, 1 deg/s: over the gate by the peak to peak alone.
+        var d = StaticDetector()
+        var verdicts = 0
+        for i in 0..<20_000 {
+            let tS = Double(i) / 1000
+            if d.add(gyro: SIMD3(0, 1.0 * Self.deg * sin(2 * Double.pi * 0.3 * tS), 0), accel: SIMD3(0, 9.81, 0), dt: 0.001) != nil {
+                verdicts += 1
+            }
+        }
+        XCTAssertEqual(verdicts, 0)
+        XCTAssertFalse(d.isStatic)
+        XCTAssertGreaterThan(d.lastPeakToPeak, StaticDetector.peakToPeak)
+    }
+
+    func testAVerySlowSwayDoesNotReplaceAGoodSavedOffset() {
+        // 0.5 deg/s at 0.03 Hz: near each peak the rate is all but constant for four seconds, and in some phases a
+        // window there passes the detector, its mean up to 0.5 deg/s out. Held, never confirmed: a confirming window
+        // must come from the same unbroken still spell, four seconds on, and the sway's slopes either side of a crest
+        // are not static (testAPeriodicSlowSwayIsNotConfirmedCrestToCrest has the crest a period later).
+        var held = 0
+        for phase in [0.0, 1.0, 2.0, 3.0, 4.0, 5.0] {
+            let rig = Rig()
+            rig.noise = Gauss(state: 300 + UInt64(phase * 10))
+            XCTAssertTrue(rig.f.seedBias(Self.saved))
+            var wasPending = false
+            for _ in 0..<70 {
+                rig.run(1) { tS in Self.saved + SIMD3(0, 0.5 * Self.deg * sin(2 * Double.pi * 0.03 * tS + phase), 0) }
+                if rig.f.biasState.pending { wasPending = true }
+            }
+            let s = rig.f.biasState
+            if wasPending { held += 1 }
+            assertNear(s.radS, Self.saved, degS: 0.02, "phase \(phase)")
+        }
+        XCTAssertGreaterThan(held, 0, "some phase did pass the detector: the unbroken-spell confirmation is what kept it out")
+    }
+
+    func testAPeriodicSlowSwayIsNotConfirmedCrestToCrest() {
+        // The review's case: a good saved offset, the 1S's noise, a 0.3 deg/s yaw sway at 0.05 Hz for five minutes.
+        // A window near one crest can pass the detector; so can one near the next crest the same way, a whole period
+        // (20 s, 200 chunks) later, agreeing with it. The stillness between them is broken (the sway's slopes are not
+        // static), so the held window is dropped there and the two never confirm each other.
+        var heldEver = 0
+        for phase in [0.0, 1.6, 3.2, 4.8] {
+            let rig = Rig()
+            rig.noise = Gauss(state: 500 + UInt64(phase * 10))
+            XCTAssertTrue(rig.f.seedBias(Self.saved))
+            var wasPending = false
+            for _ in 0..<300 {
+                rig.run(1) { tS in Self.saved + SIMD3(0, 0.3 * Self.deg * sin(2 * Double.pi * 0.05 * tS + phase), 0) }
+                if rig.f.biasState.pending { wasPending = true }
+            }
+            if wasPending { heldEver += 1 }
+            let s = rig.f.biasState
+            assertNear(s.radS, Self.saved, degS: 0.02, "phase \(phase)")
+            XCTAssertEqual(s.remeasures, 0, "phase \(phase)")
+            // Whatever went in (a window near the saved offset, if any) is the saved offset again: nothing for the
+            // app to save that differs from it.
+            if s.ready { XCTAssertGreaterThan(s.rests, 0) }
+        }
+        XCTAssertGreaterThan(heldEver, 0, "crests did pass the detector: the held window is what had to be dropped")
+    }
+
+    func testOnlyOneContinuousStillSpellConfirmsAFarWindow() {
+        let far = SIMD3<Double>(0.278, -0.2, -0.044) * Self.deg
+        let quick: (Double) -> SIMD3<Double> = { _ in far + SIMD3(0, 30 * Self.deg, 0) }
+        // Saved offset 0.17 deg/s from the truth: two spells of 4.5 s with a quick turn between do not confirm.
+        let rig = Rig()
+        XCTAssertTrue(rig.f.seedBias(Self.saved))
+        rig.run(4.5) { _ in far }
+        XCTAssertTrue(rig.f.biasState.pending)
+        rig.run(1, rate: quick)
+        XCTAssertFalse(rig.f.biasState.pending, "the turn broke the stillness: the held window is gone")
+        rig.run(4.5) { _ in far }
+        XCTAssertEqual(rig.f.biasState, HeadFusion.BiasState(ready: false, seeded: true, radS: Self.saved, rests: 0,
+                                                             pending: true))
+        // The second spell going on to 8.5 s does.
+        rig.run(4) { _ in far }
+        XCTAssertTrue(rig.f.biasReady)
+        assertNear(rig.f.biasState.radS, far, degS: 0.005)
+        // The way out of a wrong measured offset follows the same rule.
+        let wrong = Rig()
+        wrong.run(4.2) { _ in far + SIMD3(0, 0.4 * Self.deg, 0) }
+        let bad = wrong.f.biasState.radS
+        wrong.run(1, rate: quick)
+        wrong.run(4.5) { _ in far }
+        wrong.run(1, rate: quick)
+        wrong.run(4.5) { _ in far }
+        XCTAssertEqual(wrong.f.biasState.remeasures, 0)
+        XCTAssertEqual(wrong.f.biasState.radS, bad)
+        wrong.run(4) { _ in far }
+        XCTAssertEqual(wrong.f.biasState.remeasures, 1)
+        assertNear(wrong.f.biasState.radS, far, degS: 0.005)
+    }
+
+    func testALaterStillWindowMovesTheOffsetOnlyByItsSmallStep() {
+        let rig = Rig()
+        rig.gyroSd = 0
+        rig.accelSd = 0
+        let b = Self.saved
+        rig.run(4.2) { _ in b }
+        let known = rig.f.biasState.radS
+        XCTAssertEqual(known.x, b.x, accuracy: 1e-12)
+        // Still again, the gyro now 0.05 deg/s higher on x (within biasTrust): for ten seconds.
+        let off = 0.05 * Self.deg
+        rig.run(10) { _ in b + SIMD3(off, 0, 0) }
+        let moved = rig.f.biasState.radS - known
+        // Windows that mix the two readings fail the parts' test, but for the last few whose first part holds under
+        // about half of the old one; each window wholly of the new one (60 in the last six seconds) moves the offset
+        // a 600th of the way (chunkS / biasTauS), well under biasStepPerS's cap.
+        let tau = StaticDetector.chunkS / HeadFusion.biasTauS
+        XCTAssertGreaterThan(moved.x, off * (1 - pow(1 - tau, 58)))
+        XCTAssertLessThan(moved.x, off * (1 - pow(1 - tau, 68)))
+        XCTAssertLessThan(moved.x, 68 * HeadFusion.biasStepPerS * StaticDetector.chunkS)
+        XCTAssertEqual(moved.y, 0, accuracy: 1e-15)
+        XCTAssertEqual(moved.z, 0, accuracy: 1e-15)
+        XCTAssertEqual(rig.f.biasState.remeasures, 0)
+        // The step's cap on its own: a tenth of a second moves it by biasStepPerS / 10 at most.
+        XCTAssertEqual(HeadFusion.biasStepPerS * StaticDetector.chunkS, 0.00005, accuracy: 1e-12)
+    }
+
+    func testAWindowNearASavedOffsetReplacesItAndAFarOneWaitsForASecond() {
+        // Near: the saved offset is the truth to 0.05 deg/s; a still window replaces it at once.
+        let near = Rig()
+        let truth = Self.saved + SIMD3(0.05 * Self.deg, 0, 0)
+        XCTAssertTrue(near.f.seedBias(Self.saved))
+        near.run(4.2) { _ in truth }
+        XCTAssertTrue(near.f.biasReady)
+        assertNear(near.f.biasState.radS, truth, degS: 0.005)
+        XCTAssertEqual(near.f.recentres, 2, "the first measured offset recentres, inside firstRecentreS")
+
+        // Far: after a turn of 1.5 s, still with an offset 0.17 deg/s from the saved one on y (more than biasTrust).
+        let rig = Rig()
+        XCTAssertTrue(rig.f.seedBias(Self.saved))
+        let far = SIMD3<Double>(0.278, -0.2, -0.044) * Self.deg
+        rig.run(1.5) { _ in far + SIMD3(0, 30 * Self.deg, 0) }
+        rig.run(4.2) { _ in far }
+        // The first window is held: the saved offset stays in use.
+        XCTAssertEqual(rig.f.biasState, HeadFusion.BiasState(ready: false, seeded: true, radS: Self.saved, rests: 0,
+                                                             pending: true))
+        rig.run(3.7) { _ in far }
+        XCTAssertFalse(rig.f.biasReady, "its windows still overlap the held one")
+        // A window that shares no time with it agrees: their mean replaces the saved one.
+        rig.run(0.3) { _ in far }
+        let s = rig.f.biasState
+        XCTAssertTrue(s.ready)
+        XCTAssertFalse(s.seeded)
+        XCTAssertFalse(s.pending)
+        XCTAssertEqual(s.rests, 1)
+        XCTAssertEqual(s.remeasures, 0, "a first measurement, not a fresh one")
+        assertNear(s.radS, far, degS: 0.005)
+        XCTAssertEqual(rig.f.recentres, 1, "past firstRecentreS: no recentre for it")
+    }
+
+    func testABadFirstWindowDoesNotReplaceAGoodSavedOffset() {
+        let rig = Rig()
+        let truth = Self.saved
+        XCTAssertTrue(rig.f.seedBias(truth))
+        // A steady 0.3 deg/s turn long enough for one window: it reads 0.3 deg/s off the saved offset, and is held.
+        rig.run(4.5) { _ in truth + SIMD3(0, 0.3 * Self.deg, 0) }
+        XCTAssertEqual(rig.f.biasState, HeadFusion.BiasState(ready: false, seeded: true, radS: truth, rests: 0, pending: true))
+        // A quick turn, then still: the first still window agrees with the saved offset and is taken.
+        rig.run(1) { _ in truth + SIMD3(0, 30 * Self.deg, 0) }
+        rig.run(4.3) { _ in truth }
+        let s = rig.f.biasState
+        XCTAssertTrue(s.ready)
+        XCTAssertFalse(s.pending)
+        assertNear(s.radS, truth, degS: 0.005)
+    }
+
+    func testTwoAgreeingWindowsFarFromAWrongOffsetReplaceIt() {
+        let rig = Rig()
+        let truth = Self.saved
+        // Nothing saved: the first window is taken whole, here a steady 0.3 deg/s turn's.
+        rig.run(4.2) { _ in truth + SIMD3(0, 0.3 * Self.deg, 0) }
+        let wrong = rig.f.biasState
+        XCTAssertTrue(wrong.ready)
+        assertNear(wrong.radS, truth + SIMD3(0, 0.3 * Self.deg, 0), degS: 0.005)
+        let recentres = rig.f.recentres
+        // A quick turn, then still for 7.5 s: its windows read the truth, 0.3 deg/s from the offset, but all overlap
+        // the first of them: one window alone does not move it.
+        rig.run(1) { _ in truth + SIMD3(0, 30 * Self.deg, 0) }
+        rig.run(7.5) { _ in truth }
+        let held = rig.f.biasState
+        XCTAssertEqual(held.radS, wrong.radS)
+        XCTAssertEqual(held.remeasures, 0)
+        XCTAssertTrue(held.pending)
+        // A second later a window that shares no time with the held one agrees with it: taken afresh.
+        rig.run(1) { _ in truth }
+        let fixed = rig.f.biasState
+        XCTAssertEqual(fixed.remeasures, 1)
+        XCTAssertEqual(fixed.rests, wrong.rests + 1)
+        XCTAssertFalse(fixed.pending)
+        assertNear(fixed.radS, truth, degS: 0.005)
+        XCTAssertEqual(rig.f.recentres, recentres, "a fresh measurement does not recentre")
+    }
+
+    func testANoisyGyroOnATableIsFoundStillByTheMeasuredGate() {
+        // A gyro whose own ripple (20 Hz, 0.0125 rad/s) keeps the window's peak to peak at about 0.025 rad/s, over
+        // peakToPeak, with the accelerometer steady: after gateWindows such windows the gate is measured (1.5 times
+        // their 99th percentile, never above gateMax) and the glasses are still. The ripple averages out of each part.
+        let b = Self.saved
+        var noise = Gauss(state: 7)
+        var d = StaticDetector()
+        var first: (i: Int, mean: SIMD3<Double>)?
+        for i in 0..<8000 {
+            let tS = Double(i) / 1000
+            let g = b + SIMD3(0, 0.0125 * sin(2 * Double.pi * 20 * tS), 0) + noise.vector(Self.gyroStd)
+            if let m = d.add(gyro: g, accel: SIMD3(0, 9.81, 0) + noise.vector(0.01), dt: 0.001), first == nil { first = (i, m) }
+        }
+        XCTAssertEqual(d.gate, StaticDetector.gateMax, accuracy: 1e-12)
+        XCTAssertGreaterThan(d.lastPeakToPeak, StaticDetector.peakToPeak)
+        let got = try? XCTUnwrap(first)
+        XCTAssertNotNil(got)
+        if let got {
+            // The first window closes at 4 s; the tenth over the gate, at 4.9 s, measures it.
+            XCTAssertEqual(Double(got.i + 1) / 1000, 4.9, accuracy: 0.02)
+            assertNear(got.mean, b, degS: 0.005)
+        }
+        // And through the fusion.
+        let rig = Rig()
+        rig.run(5.5) { tS in b + SIMD3(0, 0.0125 * sin(2 * Double.pi * 20 * tS), 0) }
+        XCTAssertTrue(rig.f.biasReady)
+        assertNear(rig.f.biasState.radS, b, degS: 0.005)
+    }
+
+    func testAStillGyroIsNotStaticWhileTheAccelerometerSwings() {
+        // The gyro still, the accelerometer swinging 0.15 m/s2 on x at 0.5 Hz: 0.3 m/s2 peak to peak, 3 % of gravity
+        // (accelShare 1 %). A translation the gyro does not see.
+        let rig = Rig()
+        rig.accelExtra = { tS in SIMD3(0.15 * sin(2 * Double.pi * 0.5 * tS), 0, 0) }
+        rig.run(20) { _ in Self.saved }
+        XCTAssertFalse(rig.f.biasReady)
+        var d = StaticDetector()
+        var verdicts = 0
+        for i in 0..<20_000 {
+            let tS = Double(i) / 1000
+            if d.add(gyro: Self.saved, accel: SIMD3(0.15 * sin(2 * Double.pi * 0.5 * tS), 9.81, 0), dt: 0.001) != nil { verdicts += 1 }
+        }
+        XCTAssertEqual(verdicts, 0)
+        XCTAssertGreaterThan(d.lastAccelSpread, StaticDetector.accelShare)
+        XCTAssertEqual(d.gate, StaticDetector.peakToPeak, "the accelerometer not steady: the gate is not measured")
+    }
+
+    func testTheFirstWindowIsTakenOnlyUnderRestMaxAndHeldWithinMaxBias() {
+        // A One takes up to 3 deg/s, an Aura (calibrated on board) up to 1.
+        func ready(_ axes: HeadFusion.Axes, _ xDegS: Double) -> HeadFusion.BiasState {
+            let rig = Rig(axes: axes)
+            rig.run(5) { _ in SIMD3(xDegS * Self.deg, 0, 0) }
+            return rig.f.biasState
+        }
+        XCTAssertFalse(ready(.one, 3.5).ready)
+        XCTAssertTrue(ready(.one, 1.5).ready)
+        XCTAssertFalse(ready(.aura, 1.5).ready)
+        XCTAssertTrue(ready(.aura, 0.5).ready)
+        // Under 3 deg/s but over maxBias (2.86): taken, held to maxBias.
+        let big = ready(.one, 2.95)
+        XCTAssertTrue(big.ready)
+        XCTAssertEqual(big.radS.x, HeadFusion.maxBias, accuracy: 1e-12)
+        // A saved offset is held to maxBias too, and one over restMax is not taken.
+        let f = HeadFusion(axes: .one)
+        XCTAssertFalse(f.seedBias(SIMD3(0.06, 0, 0)))
+        XCTAssertTrue(f.seedBias(SIMD3(0.051, -0.052, 0)))
+        XCTAssertEqual(f.biasState.radS, SIMD3(0.05, -0.05, 0))
+    }
+
+    func testTheOffsetsLineSaysWhereItsSeedCameFromAndWhatWaits() {
+        let legacy = HeadFusion.BiasState(ready: false, seeded: true, radS: SIMD3(0.01, 0, -0.01), rests: 0)
+        XCTAssertTrue(HostRenderTestPlan.biasLine(legacy, sinceOpen: 0, when: "now", legacySeed: true)
+            .contains("z -0.573 deg/s, the one saved last time (saved by build 32 or earlier, by the old still check); not measured yet (no four still seconds so far)"))
+        XCTAssertFalse(HostRenderTestPlan.biasLine(legacy, sinceOpen: 0, when: "now").contains("build 32"))
+        var waiting = legacy
+        waiting.pending = true
+        XCTAssertTrue(HostRenderTestPlan.biasLine(waiting, sinceOpen: 0, when: "now")
+            .hasSuffix("not measured yet (a still window that read it more than 0.11 deg/s apart waits for four more still seconds to agree)"))
+        let afresh = HeadFusion.BiasState(ready: true, seeded: false, radS: SIMD3(0, 0, 0), rests: 4, remeasures: 1)
+        XCTAssertTrue(HostRenderTestPlan.biasLine(afresh, sinceOpen: 4, when: "now")
+            .hasSuffix("4 of them since the sensor stream last opened; taken afresh 1 time when eight still seconds agreed with each other but not with it"))
+    }
+
+    func testTheOffsetIsHeldWithinMaxBias() {
+        XCTAssertEqual(HeadFusion.clampBias(SIMD3(0.07, -0.06, 0.01)), SIMD3(0.05, -0.05, 0.01))
+        XCTAssertEqual(StaticDetector.windowChunks, 40)
+        XCTAssertEqual(StaticDetector.percentile([3, 1, 2], 0.99), 3)
+        XCTAssertEqual(StaticDetector.percentile([], 0.99), 0)
     }
 }

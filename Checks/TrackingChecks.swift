@@ -360,8 +360,8 @@ private func trackingScrollChecks() {
 private func trackingChainStillChecks() {
     let rig = TrackingRig()
     rig.noise = 0.003
-    rig.run(3.0)
-    check(rig.fusion.biasReady, "two still seconds teach the bias")
+    rig.run(4.2)
+    check(rig.fusion.biasReady, "four still seconds teach the bias")
     check(rig.pose.held, "a still head is held by the Still lock")
     check(abs(rig.pose.reportsPerSecond - 1000) <= 5, "the report rate is measured (\(rig.pose.reportsPerSecond))")
     let heldPose: Quat = rig.last

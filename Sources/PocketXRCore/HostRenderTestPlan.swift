@@ -328,21 +328,33 @@ public enum HostRenderTestPlan {
     }
 
     /// Build 29: the gyro's offset in the head fusion at [when] ("as the poses start"), for the log: whether still
-    /// seconds have measured it ([sinceOpen] of its still spells since the sensor stream last opened, so since the
-    /// glasses were last plugged in: the fusion outlives a re-plug), or it runs from the one saved last time, or is
-    /// not known at all; and its value in degrees a second (the fusion's axes: x right, y up, z back).
-    public static func biasLine(_ b: HeadFusion.BiasState, sinceOpen: Int, when: String) -> String {
+    /// spells of four seconds (HeadFusion's static windows, build 33; two seconds before) have measured it ([sinceOpen]
+    /// of its still spells since the sensor stream last opened, so since the glasses were last plugged in: the fusion
+    /// outlives a re-plug), or it runs from the one saved last time ([legacySeed]: saved by build 32 or earlier, by the
+    /// old still check), or is not known at all; and its value in degrees a second (the fusion's axes: x right, y up,
+    /// z back). Build 33: also how often eight still seconds that disagreed with it were taken afresh, and whether a
+    /// still window that read it differently waits for four more still seconds to agree.
+    public static func biasLine(_ b: HeadFusion.BiasState, sinceOpen: Int, when: String,
+                                legacySeed: Bool = false) -> String {
         let d: SIMD3<Double> = b.radS * (180 / Double.pi)
         let value: String = String(format: "x %+.3f, y %+.3f, z %+.3f deg/s", d.x, d.y, d.z)
         let head: String = "host render test: the gyro's offset \(when): "
+        let waits: String = "a still window that read it more than 0.11 deg/s apart waits for four more still seconds to agree"
         if b.ready {
-            return head + "\(value); measured in \(b.rests) still spell\(b.rests == 1 ? "" : "s") of two seconds, "
-                + "\(sinceOpen) of them since the sensor stream last opened"
+            let n: Int = b.remeasures
+            let afresh: String = n > 0
+                ? "; taken afresh \(n) time\(n == 1 ? "" : "s") when eight still seconds agreed with each other but not with it"
+                : ""
+            return head + "\(value); measured in \(b.rests) still spell\(b.rests == 1 ? "" : "s") of four seconds, "
+                + "\(sinceOpen) of them since the sensor stream last opened" + afresh + (b.pending ? "; " + waits : "")
         }
         if b.seeded {
-            return head + "\(value), the one saved last time; not measured yet (no two still seconds so far)"
+            let source: String = legacySeed ? " (saved by build 32 or earlier, by the old still check)" : ""
+            return head + "\(value), the one saved last time\(source); not measured yet ("
+                + (b.pending ? waits : "no four still seconds so far") + ")"
         }
-        return head + "not known (no two still seconds so far, and none saved): the gyro runs as it reads, so a tilt held in a turn drifts by its whole offset"
+        return head + "not known (no four still seconds so far, and none saved): the gyro runs as it reads, so a tilt "
+            + "held in a turn drifts by its whole offset"
     }
 
     /// Build 30: how the tilt followed the accelerometer while the poses went, as one line: of the steps that
