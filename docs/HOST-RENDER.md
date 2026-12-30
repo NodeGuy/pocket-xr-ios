@@ -416,6 +416,54 @@ lean now pulls at 0.3 degrees a second where it pulled at 15. Outside the test t
   the sensor stream) levels at 0.3 once the head is quiet, a few seconds, not at once; a recentre does not level
   roll; as the test ends the pull is 1.0 again and whatever tilt had built up levels within a second or two.
 
+## What upstream Android's code says (read 2026-12-30, Android 1.9.5)
+
+Two read-throughs of the Android app's code and its version notes, against what we met here. Nothing was run.
+
+**Its own host render ("Glasses warp") was given up, so it has no cure for the drops or the flashing.**
+
+- A different design: the full record painted into the picture only, no pose stream, no frame info (102), pose GUID
+  0/0, one control link. Beta in 0.5.21, off by default, its tile removed in 0.5.36: "the Aura leaves its warp within
+  a second when a phone drives it". Android warps late on the phone instead.
+- All its evidence is an Aura's. Nothing shows it tried on a One, One Pro or 1S.
+- Its drops: "every drop is the glasses' own switch to scene mode 0, 0.6 to 0.7 s after their DisplayPort render
+  restarts, which no message can stop" (0.5.32). In the Aura's log the Dove module orders it (`FlingerCtrl::SetSceneMode
+  0`) 4 ms before Flinger's "scene_mode changed", after `StartDpRender` and `PerceptionRecenter error: 4`. Our log
+  filter keeps none of those three lines, so our reports may lack the line that orders each exit. The Aura's
+  `pose_error` stayed 0 where the 1S's rises, so the cause may differ. (Our guess, not Android's: with no poses sent,
+  the Aura had nothing to warp with.)
+- Going straight back in made it worse there (68 drops in 67 s, then a reboot); from 0.5.32 it waits 2.5 s in scene
+  mode 0 and stops at the third drop in 30 s. We let the glasses go back in by themselves within 40 ms.
+- It keeps one link to the glasses on purpose ("the glasses never see two links"). Ours is a second connection for
+  the poses, with no heartbeat on it, and the 1S logs `check keepalive 3 false` when it opens. Whether that matters
+  is not known.
+- The 30 s start guard is about the glasses' time since boot, read from the heartbeat's answers, after one Aura reset
+  (scene mode 1 sent 9 s after a boot). We wait on the link's age, having dropped those answers.
+- 60 frames on 90 refreshes show each frame for 2, 1, 2 refreshes (0.5.26): judder, which fits 90 Hz looking worse.
+- The display's mount from the factory calibration is used on the Aura only; a 1S gets 0, as here.
+- Never sent there either: the display profile set (10079) "made the Aura reboot" (0.5.35).
+
+**Head tracking: the port is behind in more than the pull.** Shipped Android behaviour this port lacks, most visible
+first:
+
+1. The gentle pull with its gates (0.5.11 to 0.5.18): 0.05 quiet, 0.005 moving, 0.3 static; gravity from short means
+   with size and change gates; "quiet" on a 0.05 s mean rate. Here the app's normal mode still pulls at 1.0 at any
+   speed with a 10 % gate; build 30 changed the host render test only.
+2. The gyro's offset learnt while worn, yaw included (0.5.14 to 0.5.19). Here: none, so yaw drifts by the whole
+   offset until the glasses have lain still.
+3. A strict "lying still" check (4 s, 1.15 deg/s peak to peak, a later mean more than 0.11 deg/s off refused). Here
+   two seconds under 3 deg/s, so a slow turn can be learnt as offset.
+4. A checked start, a settle at 1.0, and levelling again after a gap in the stream (0.5.13, 1.6.33). Needed with a
+   gentle pull; ANDROID-SYNC.md's "not needed" for 1.6.33 stops being true then.
+5. A recentre that levels roll and pitch (0.5.15).
+6. The gyro's temperature table (1.6.84) and the factory matrix on by default (0.5.65).
+7. A "lay them flat and still" hint when no offset is known (1.6.65), tremor prediction (0.5.20), a level calibration.
+
+Also found in this port: the gentle pull judges "quiet" on one sample (Android found that flickers, 0.5.18); a pair
+lying upside down at the start may be taken for an Aura; the view recentres itself when the offset is first measured
+in the first 5 s; normal mode draws a 1S at the One's 50 degree diagonal (44.2 wide) though its calibration says 42.2.
+The magnetometer is off by default on Android too.
+
 ## What host render is
 
 The glasses normally show the phone's picture on a virtual screen of their own and late-warp it with their own head
