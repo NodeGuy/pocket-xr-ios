@@ -19,6 +19,9 @@ public enum ControlWire {
     public static let sizeRange = 10396, sizeGet = 10397, sizeSet = 10398
     public static let anchorGet = 10404, anchorSet = 10405 // Spatial Anchor
     public static let serialGet = 10025
+    /// Build 29, read only: the glasses' factory calibration, a JSON of about 200 KB (FactoryCalibration). Pocket XR
+    /// for Android reads it on every One family link (0.5.65) and xreal-spatial-desk on a 1S.
+    public static let calibrationGet = 10015
     public static let spaceModeGet = 10421 // 1 follow, 0 (left out) hover
     public static let spaceMode = 10284 // set { 1: mode }: 1 follow
     public static let spaceFollow = 1
@@ -49,7 +52,7 @@ public enum ControlWire {
     public static let sendable: Set<Int> = [
         heartbeat, stereoGet, stereoSet, ultrawideGet, ultrawideSet, sizeRange, sizeGet, sizeSet,
         anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode, netLog, distanceGet,
-        displayModeGet, boostGet, boostSet,
+        displayModeGet, boostGet, boostSet, calibrationGet,
     ]
     public static let forbidden: Set<Int> = [10079, 10325, 10326, 10327, 10328]
     public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog, boostSet]

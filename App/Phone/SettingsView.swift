@@ -235,6 +235,13 @@ struct SettingsView: View {
                 Text(L("Accelerometer too (as before)")).tag(false)
             }
             .pickerStyle(.segmented)
+            // Build 29: the factory's gyro matrix (read from the glasses with 10015) on the raw gyro, as Android
+            // applies it, or the gyro as it reads. May be changed during a run.
+            Picker(L("Gyro calibration"), selection: Binding(get: { t.factoryGyro }, set: { v in edit { $0.factoryGyro = v } })) {
+                Text(L("As it reads")).tag(false)
+                Text(L("The factory's")).tag(true)
+            }
+            .pickerStyle(.segmented)
         }
         .padding(.vertical, 6)
     }

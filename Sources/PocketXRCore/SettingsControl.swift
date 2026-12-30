@@ -69,6 +69,8 @@ public final class SettingsControl: @unchecked Sendable {
     private let glasses: Glasses
     private let onState: @Sendable (State) -> Void
     private let jobsLock = NSLock()
+    private let calibrationLock = NSLock()
+    private var calibration: FactoryCalibration?
     private var jobs = [Job]()
     private var link: ControlLink?
     private var stopped = false
@@ -391,6 +393,7 @@ public final class SettingsControl: @unchecked Sendable {
             // the glasses' own Follow or Anchor mode is not yet known; logged so a tester's report can tell.
             let mode: ControlWire.Answer? = l.get(ControlWire.spaceModeGet)
             plog("settings: the One's space mode (10421, read only): \(mode.map { "result \($0.result), value \($0.flag)" } ?? "no answer")")
+            readCalibration(l)
         }
         sceneSent = false
         sceneOffCountedOnLink = false
@@ -469,6 +472,38 @@ public final class SettingsControl: @unchecked Sendable {
         }
         if let v = s.value, v.isFinite { state.sizeFactor = v } else { state.sizeFactor = nil }
         state.sizeMax = ControlWire.believableSize(r.value2)
+    }
+
+    /// Build 29, read only: the glasses' factory calibration (10015), asked for on a new link until one has been read
+    /// in this run of the app, logged (FactoryCalibration.lines) and kept (factoryCalibration). Nothing is set and
+    /// nothing in the tracking changes by it here. The One family only: Android reads it there on every link, and
+    /// xreal-spatial-desk on a 1S. Glasses swapped for another pair in one run of the app keep the first pair's.
+    private func readCalibration(_ l: ControlLink) {
+        calibrationLock.lock()
+        let have = calibration != nil
+        calibrationLock.unlock()
+        guard !have else { return }
+        let began = Date()
+        guard let a = l.get(ControlWire.calibrationGet, wait: 6) else {
+            plog("settings: factory calibration (10015, read only): no answer")
+            return
+        }
+        let took: String = String(format: "%.2f s", Date().timeIntervalSince(began))
+        guard a.result == 0, let cal = FactoryCalibration.parse(text: a.text) else {
+            plog("settings: factory calibration (10015, read only): result \(a.result), \(a.text?.utf8.count ?? 0) bytes in \(took), not a calibration")
+            return
+        }
+        plog("settings: factory calibration (10015, read only): read in \(took)")
+        for line in cal.lines { plog("settings: factory calibration: \(line)") }
+        calibrationLock.lock()
+        calibration = cal
+        calibrationLock.unlock()
+    }
+
+    /// Build 29: the factory calibration read on a link in this run of the app, nil until one has been.
+    public var factoryCalibration: FactoryCalibration? {
+        calibrationLock.lock(); defer { calibrationLock.unlock() }
+        return calibration
     }
 
     private func publish() {

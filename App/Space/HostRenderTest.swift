@@ -67,6 +67,22 @@ final class HostRenderTest: ObservableObject {
         return o
     }
 
+    /// Build 29: the factory's gyro matrix into the head fusion or out of it (PoseTiming.Options.factoryGyro), and a
+    /// line in the log when what is in use changes.
+    private func setFactoryGyro(_ on: Bool) {
+        let matrix: [Double]? = on ? GlassesControl.shared.factoryCalibration?.gyroMatrix : nil
+        let inUse: Bool = Probe.shared.setGyroMatrix(matrix)
+        let said: String = !on ? "not asked for; the gyro as it reads"
+            : inUse ? "in use on the raw gyro"
+            : matrix == nil ? "asked for, but the glasses' calibration has not been read or has none; the gyro as it reads"
+            : "asked for, but the glasses' is not near the identity; the gyro as it reads"
+        guard said != factoryGyroSaid else { return }
+        factoryGyroSaid = said
+        AppLog.line("host render test: the factory's gyro matrix: \(said)")
+    }
+
+    private var factoryGyroSaid: String?
+
     func setTiming(_ o: PoseTiming.Options) {
         var o = Self.networkOnly(o)
         o.leadMs = min(max(o.leadMs, PoseTiming.Options.leadRange.lowerBound), PoseTiming.Options.leadRange.upperBound)
@@ -76,6 +92,7 @@ final class HostRenderTest: ObservableObject {
         if running && streaming {
             HostRenderLink.shared.setOptions(o)
             Probe.shared.setTiltHold(rateDegS: o.holdTilt ? PoseTiming.tiltHoldDegS : 0)
+            setFactoryGyro(o.factoryGyro)
         }
     }
 
@@ -458,6 +475,8 @@ final class HostRenderTest: ObservableObject {
         }
         HostRenderLink.shared.setOptions(timing)
         Probe.shared.setTiltHold(rateDegS: timing.holdTilt ? PoseTiming.tiltHoldDegS : 0)
+        setFactoryGyro(timing.factoryGyro)
+        AppLog.line(HostRenderTestPlan.biasLine(Probe.shared.biasState(), when: "as the poses start"))
         tiltHoldAtStart = Probe.shared.tiltHold()
         let measured = Probe.shared.tiltReleases()
         tiltReleasesAtStart = (measured.all, measured.fusion)
@@ -1030,7 +1049,10 @@ final class HostRenderTest: ObservableObject {
             }
         }
         tiltReleasesAtStart = nil
+        AppLog.line(HostRenderTestPlan.biasLine(Probe.shared.biasState(), when: "as the test ends"))
         Probe.shared.setTiltHold(rateDegS: 0)
+        Probe.shared.setGyroMatrix(nil)
+        factoryGyroSaid = nil
         let streamed = streaming
         streaming = false
         GlassesNetLog.shared.watch(nil)

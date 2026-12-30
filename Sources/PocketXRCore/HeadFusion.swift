@@ -92,6 +92,12 @@ public final class HeadFusion: @unchecked Sendable {
     private var biasSq = SIMD3<Double>(0, 0, 0)
     private var biasN = 0
     private var restRunMeans = [SIMD3<Double>]()
+    // Build 29: the offset was started from a saved one (seedBias) and has not been measured in this run yet; and
+    // when it first was, seconds after the first sample.
+    private var biasSeeded = false
+    private var biasReadyAtS: Double?
+    // Build 29: the factory's gyro matrix (setGyroMatrix), 3x3 row-major on the raw gyro, nil for none.
+    private var gyroMatrix: [Double]?
     private var gMag: Double?
     // The tilt hold (setTiltHold): the rate above which the tilt is gyro alone, rad/s (0: never held, as always); the
     // sample time the hold lasts to; and the steps it was held in.
@@ -194,6 +200,71 @@ public final class HeadFusion: @unchecked Sendable {
     public static let tiltReleaseWithinNs: UInt64 = 500_000_000
     public static let tiltReleasesKept = 200
 
+    /// Build 29: the gyro's offset as the fusion has it now.
+    public struct BiasState: Equatable, Sendable {
+        /// Two still seconds have measured it in this run.
+        public var ready: Bool
+        /// It was started from a saved one (seedBias) and not measured in this run yet.
+        public var seeded: Bool
+        /// When it was first measured, seconds after the first sample; nil until then.
+        public var readyAtS: Double?
+        /// The offset taken off the gyro, rad/s, in the fusion's axes (x right, y up, z back); zero until known.
+        public var radS: SIMD3<Double>
+        /// The still spells (two seconds each) that have gone into it.
+        public var rests: Int
+    }
+
+    public var biasState: BiasState {
+        lock.lock(); defer { lock.unlock() }
+        return BiasState(ready: biasReady, seeded: biasSeeded, readyAtS: biasReadyAtS, radS: bias, rests: restBlocks)
+    }
+
+    /// Build 29: starts the gyro's offset from [b] (rad/s, the fusion's axes: what biasState gave in an earlier run of
+    /// the same glasses), so the tracking does not run on the raw gyro until the head has been still for two seconds.
+    /// Until then a tilt held in a turn (setTiltHold) drifts by the whole offset, and the accelerometer holds the tilt
+    /// off by the offset over kp. The first two still seconds replace it whole, as they do a zero. Taken only before
+    /// the offset has been measured, and only an offset the still check itself would take (each axis finite and under
+    /// restMax). True if taken.
+    @discardableResult
+    public func seedBias(_ b: SIMD3<Double>) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !biasReady, b.x.isFinite, b.y.isFinite, b.z.isFinite,
+              abs(b.x) < restMax, abs(b.y) < restMax, abs(b.z) < restMax else { return false }
+        bias = b
+        biasSeeded = true
+        return true
+    }
+
+    /// Build 29: a gyro matrix near the identity (each term within 0.05 of it, as Android's FactoryCalibration takes
+    /// one): nine finite numbers, row-major.
+    public static func usableGyroMatrix(_ m: [Double]) -> Bool {
+        guard m.count == 9 else { return false }
+        for i in 0..<9 {
+            let want: Double = i % 4 == 0 ? 1 : 0
+            guard m[i].isFinite, abs(m[i] - want) < 0.05 else { return false }
+        }
+        return true
+    }
+
+    /// Build 29: the factory's gyro matrix (FactoryCalibration.gyroMatrix), applied to each raw gyro reading before
+    /// the axes, as Android does; nil for none, as always. One that is not usableGyroMatrix is not taken (and none is
+    /// then in use). True if [m] is in use after the call.
+    @discardableResult
+    public func setGyroMatrix(_ m: [Double]?) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if let m, Self.usableGyroMatrix(m) {
+            gyroMatrix = m
+            return true
+        }
+        gyroMatrix = nil
+        return false
+    }
+
+    /// The 3x3 row-major [m] times [v].
+    static func times(_ m: [Double], _ v: SIMD3<Double>) -> SIMD3<Double> {
+        SIMD3(m[0] * v.x + m[1] * v.y + m[2] * v.z, m[3] * v.x + m[4] * v.y + m[5] * v.z, m[6] * v.x + m[7] * v.y + m[8] * v.z)
+    }
+
     /// The holds measured so far (all of them counted, the last tiltReleasesKept kept).
     public var tiltReleases: (all: Int, kept: [TiltRelease]) {
         lock.lock(); defer { lock.unlock() }
@@ -243,9 +314,11 @@ public final class HeadFusion: @unchecked Sendable {
     /// One sample from the glasses, which arrived at [arrived] on the host's clock (seconds, the clock HeadPose's
     /// drawPose is called with).
     public func report(_ s: ImuSample, arrived: Double = ProcessInfo.processInfo.systemUptime) {
-        let g = s.gyro * sign
         let a = s.accel * sign
         lock.lock()
+        // Build 29: the factory's gyro matrix on the raw gyro, before the axes (Android's HeadFusion, 0.5.65).
+        let raw: SIMD3<Double> = gyroMatrix.map { Self.times($0, s.gyro) } ?? s.gyro
+        let g = raw * sign
         var out: HeadSample?
         var to: ((HeadSample) -> Void)?
         if integrate(s, g, a) {
@@ -451,8 +524,10 @@ public final class HeadFusion: @unchecked Sendable {
         let gain = biasReady ? Self.restGain : 1.0 // the first two still seconds are taken as they are
         bias += gain * (runMean - bias)
         restBlocks += 1
+        biasSeeded = false
         if !biasReady {
             biasReady = true
+            biasReadyAtS = Double(Int64(bitPattern: ts &- firstTs)) / 1e9
             if Double(ts &- firstTs) / 1e9 < Self.firstRecentreS { wantRecentre = true }
         }
     }

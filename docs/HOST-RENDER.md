@@ -320,6 +320,32 @@ in a turn then ran on a gyro with its offset still in). Which of these it was is
 - The glasses' own log named the Frame Rate Boost read (`NRDpGetFrameRateBoostEnable`, enable false, result 0): the
   pair exists on the 1S, and reads off. Not yet set.
 
+**After a re-plug (2026-12-30, build 28, no report sent):** "lots of tilts" again. Two things a re-plug changes that
+could do it, not told apart yet: the glasses restart (their clock and their own state with it), and, if the app was
+started afresh too, the head tracking runs on the raw gyro until the head has been still for two seconds. Build 29
+logs the second.
+
+**Build 29 (read only towards the glasses; one command more, 10015):**
+
+- **The factory calibration is read** when a control link opens to a One (once in a run of the app): control request
+  10015 with an empty request, answered with a JSON of about 200 KB. Android reads it on every One family link
+  (0.5.65, `FactoryCalibration.kt`) and xreal-spatial-desk on a 1S (`xreal.py`, `GET_CONFIG`). Logged as "settings:
+  factory calibration: ...": the top level keys, the IMU's and the displays' small values as they are (the serial left
+  out), the gyro matrix (`IMU.device_1.imu_intrinsics.gyro_calib_mat`) with each axis's scale and its reading of the
+  other two in degrees, and each display's orientation in the IMU's frame (`display.target_q_left_display`,
+  `target_q_right_display`) as a turn about x, y and z. Nothing in the tracking changes by the read.
+- **The gyro's offset is logged** as the poses start and as the test ends ("the gyro's offset ...": measured, from the
+  one saved last time, or not known), and when two still seconds first measure it ("probe: the gyro's offset measured
+  ...").
+- **The gyro's offset is kept between runs of the app** (per kind of glasses) and the tracking starts from it until two
+  still seconds measure it afresh. This is in the app's tracking everywhere, not only the test. Before, a fresh start
+  ran on the raw gyro until then: a tilt held in a turn drifts by the whole offset, and outside a hold the
+  accelerometer holds the tilt off by the offset over its gain.
+- **"Gyro calibration: The factory's"** (off unless chosen): the calibration's gyro matrix on the raw gyro before the
+  axes, as Android applies it, if every term is within 0.05 of the identity. For build 28's degree or two after quick
+  turns: its line ("the tracking's tilt against the accelerometer ...") with and without says whether the matrix takes
+  it off.
+
 **Also learnt:**
 
 - The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,
@@ -715,6 +741,7 @@ beyond the visible edges so the warp doesn't pull blank borders into view.
 - No guessed commands: only ids seen in XREAL's own apps or SDK; `ControlWire.forbidden` (10079, 10325 to 10328)
   stays refused. One exception since build 27, at the user's ask: Frame Rate Boost's pair (10352, 10353) is known
   from reading XREAL's Android library only, not from a capture. Only the host render test sends it, the read first
-  and the set only on a clean answer to it.
+  and the set only on a clean answer to it. Since build 29 the factory calibration's read (10015, an empty request)
+  goes out when a control link opens to a One: a read both Pocket XR for Android and xreal-spatial-desk send.
 - Firmware is read only to understand the pose path; nothing modifies or flashes the glasses.
 - No XREAL code in this repository; findings are described in our own words.

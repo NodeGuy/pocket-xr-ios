@@ -156,6 +156,10 @@ public enum PoseTiming {
         /// answer its read with a plain off (SettingsControl's TestStep.boost), and set off again as the test ends.
         /// Read when a run starts. The poses' bytes are as without it.
         public var askBoost = false
+        /// The host render test only (build 29): the factory's gyro matrix (FactoryCalibration.gyroMatrix, read from
+        /// the glasses with 10015) is applied to the raw gyro in the head fusion (HeadFusion.setGyroMatrix), as
+        /// Android does. The app sets the fusion; nothing in the pose's bytes says so.
+        public var factoryGyro = false
 
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
@@ -207,7 +211,8 @@ public enum PoseTiming {
             let roll: String = noRoll ? ", roll left out (level with the head)" : warp
             let tilt: String = holdTilt ? ", tilt held in a turn" : ""
             let boost: String = askBoost ? ", Frame Rate Boost asked for" : ""
-            return poses + scene + record + roll + tilt + boost
+            let gyro: String = factoryGyro ? ", the factory's gyro matrix" : ""
+            return poses + scene + record + roll + tilt + boost + gyro
         }
     }
 

@@ -147,6 +147,53 @@ final class Probe: @unchecked Sendable {
 
     private var tiltHoldDegS = 0.0
 
+    /// Build 29, the host render test: the factory's gyro matrix for the fusion (HeadFusion.setGyroMatrix), nil for
+    /// none, kept for a fusion made later. True if [m] is in use after the call.
+    @discardableResult
+    func setGyroMatrix(_ m: [Double]?) -> Bool {
+        lock.lock()
+        gyroMatrix = m
+        let f = fusion
+        lock.unlock()
+        return f.setGyroMatrix(m)
+    }
+
+    private var gyroMatrix: [Double]?
+    /// The still spells already saved, and of which fusion (the sensor stream's thread only).
+    private var biasSaved: (rests: Int, fusion: ObjectIdentifier?) = (0, nil)
+
+    /// Build 29: the gyro's offset in the fusion now (HeadFusion.biasState).
+    func biasState() -> HeadFusion.BiasState {
+        lock.lock()
+        let f = fusion
+        lock.unlock()
+        return f.biasState
+    }
+
+    /// Build 29: the gyro's offset is kept between runs of the app, per kind of glasses (the fusion's axes), and the
+    /// fusion starts from it (HeadFusion.seedBias) until the head has been still for two seconds. A fresh fusion
+    /// otherwise runs on the raw gyro until then, which a head that is worn may take minutes to give.
+    private static func biasKey(_ a: HeadFusion.Axes) -> String { a == .aura ? "PXRGyroBiasAura" : "PXRGyroBiasOne" }
+
+    private static func seedBias(_ f: HeadFusion, axes a: HeadFusion.Axes) {
+        guard let v = UserDefaults.standard.array(forKey: biasKey(a)) as? [Double], v.count == 3 else { return }
+        if f.seedBias(SIMD3(v[0], v[1], v[2])) {
+            AppLog.line(String(format: "probe: the gyro's offset starts from the one saved last time, x %+.3f, y %+.3f, z %+.3f deg/s, until two still seconds measure it afresh",
+                               v[0] * 180 / .pi, v[1] * 180 / .pi, v[2] * 180 / .pi))
+        }
+    }
+
+    /// The offset [b] has just been measured (or measured again): logged the first time for this fusion, and saved.
+    private static func saveBias(_ b: HeadFusion.BiasState, axes a: HeadFusion.Axes, first: Bool) {
+        guard b.ready, b.radS.x.isFinite, b.radS.y.isFinite, b.radS.z.isFinite else { return }
+        UserDefaults.standard.set([b.radS.x, b.radS.y, b.radS.z], forKey: biasKey(a))
+        if first {
+            let d: SIMD3<Double> = b.radS * 180 / .pi
+            AppLog.line(String(format: "probe: the gyro's offset measured in two still seconds, %.1f s after the first sample: x %+.3f, y %+.3f, z %+.3f deg/s; saved for the next run",
+                               b.readyAtS ?? 0, d.x, d.y, d.z))
+        }
+    }
+
     /// The last recentre's tilt (Android 1.6.41): the wallpaper is drawn with it taken back off, so it stays level.
     func recentreTilt() -> Quat {
         lock.lock()
@@ -167,6 +214,8 @@ final class Probe: @unchecked Sendable {
         if changed || mountChanged {
             fusion = HeadFusion(axes: a, mountPitchDeg: mount)
             fusion.setTiltHold(rateDegS: tiltHoldDegS)
+            fusion.setGyroMatrix(gyroMatrix)
+            Probe.seedBias(fusion, axes: a)
             pose = Probe.makePose(fusion)
             state.yawMinDeg = 0
             state.yawMaxDeg = 0
@@ -298,6 +347,12 @@ final class Probe: @unchecked Sendable {
         var known = false
         let picked = GlassesChoice.picked
         var buf = [UInt8](repeating: 0, count: 16384)
+        // Build 29: a fusion whose offset has not been measured yet starts from the one saved last time.
+        lock.lock()
+        let fresh = fusion
+        let freshAxes = axes
+        lock.unlock()
+        Probe.seedBias(fresh, axes: freshAxes)
         var windowStart = ProcessInfo.processInfo.systemUptime
         let opened = windowStart
         var windowImu = 0
@@ -336,6 +391,7 @@ final class Probe: @unchecked Sendable {
             }
             lock.lock()
             let f = fusion
+            let fAxes = axes
             lock.unlock()
             for s in samples {
                 f.report(s, arrived: now)
@@ -383,6 +439,13 @@ final class Probe: @unchecked Sendable {
                     $0.yawMinDeg = min($0.yawMinDeg, yaw)
                     $0.yawMaxDeg = max($0.yawMaxDeg, yaw)
                     $0.biasReady = f.biasReady
+                }
+                // Build 29: each still spell's offset is saved (at most one every two seconds).
+                let b = f.biasState
+                let id = ObjectIdentifier(f)
+                if b.ready, b.rests != biasSaved.rests || id != biasSaved.fusion {
+                    Probe.saveBias(b, axes: fAxes, first: id != biasSaved.fusion)
+                    biasSaved = (b.rests, id)
                 }
             }
         }

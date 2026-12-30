@@ -540,3 +540,168 @@ final class Build28Tests: XCTestCase {
         XCTAssertTrue(HostRenderTestPlan.tiltReleasesLine([long], all: 1).contains("none of the kept ended with the head calm"))
     }
 }
+
+/// Build 29: the glasses' factory calibration read (10015), its gyro matrix in the fusion, and the gyro's offset
+/// started from a saved one.
+final class Build29Tests: XCTestCase {
+    private static let json = """
+    {"FSN":"ABC123","glasses_version":7,"last_modified_time":"2026-01-02","IMU":{"device_1":{"imu_intrinsics":{"gyro_calib_mat":[1.001,0.002,-0.003,0.0,0.999,0.01,0.0,-0.02,1.0],"accel_bias":[0.1,0.2,0.3]},"gyro_bias_temp_data":[{"temp":24,"bias":[0,0,0]},{"temp":25,"bias":[0,0,0]}],"imu_noises":[1,2,3,4]}},"display":{"target_type":"IMU","target_q_left_display":[0.1,0,0,0.99498744],"target_q_right_display":[0.1,0,0,0.99498744],"resolution":[1920,1080]}}
+    """
+
+    func testTheCalibrationReadMayBeSentAndSetsNothing() throws {
+        XCTAssertEqual(ControlWire.calibrationGet, 10015)
+        XCTAssertTrue(ControlWire.sendable.contains(ControlWire.calibrationGet))
+        XCTAssertFalse(ControlWire.sets.contains(ControlWire.calibrationGet))
+        XCTAssertTrue(ControlWire.sendable.isDisjoint(with: ControlWire.forbidden))
+        // An empty request, as Android's calibrationGet: type, length 6, the id, field 3 empty.
+        XCTAssertEqual(try ControlWire.rpc(ControlWire.calibrationGet, 0x8000_0001), [0x27, 0x1F, 0, 0, 0, 6, 0x80, 0, 0, 1, 0x1A, 0x00])
+    }
+
+    func testTheFactoryCalibrationIsRead() throws {
+        let c = try XCTUnwrap(FactoryCalibration.parse(text: Self.json))
+        XCTAssertEqual(c.gyroMatrix?.count, 9)
+        XCTAssertEqual(c.gyroMatrix?[7] ?? 0, -0.02, accuracy: 1e-12)
+        XCTAssertEqual(c.targetType, "IMU")
+        XCTAssertEqual(c.displayLeft?[0] ?? 0, 0.1, accuracy: 1e-6)
+        XCTAssertEqual(c.displayRight?[3] ?? 0, 0.99498744, accuracy: 1e-6)
+        let all = c.lines.joined(separator: "\n")
+        XCTAssertFalse(all.contains("ABC123"), "the serial is left out")
+        XCTAssertTrue(all.contains("version 7, 2026-01-02; top level: FSN, IMU, display, glasses_version, last_modified_time"), all)
+        XCTAssertTrue(all.contains("imu_intrinsics.accel_bias = [0.1, 0.2, 0.3]"), all)
+        XCTAssertTrue(all.contains("gyro_bias_temp_data = (2 entries, each with bias, temp)"), all)
+        XCTAssertTrue(all.contains("imu_noises = [1, 2, 3, 4]"), all)
+        XCTAssertTrue(all.contains("target_type = \"IMU\""), all)
+        XCTAssertTrue(all.contains("resolution = [1920, 1080]"), all)
+        XCTAssertTrue(all.contains("a turn of 11.48 deg: +11.48 about x, +0.00 about y, +0.00 about z"), all)
+        XCTAssertTrue(all.contains("the two displays are 0.00 deg apart"), all)
+        XCTAssertTrue(all.contains("scale x +0.10 %, y -0.10 %, z +0.00 %"), all)
+        XCTAssertTrue(all.contains("z reads +0.00 of x and -1.15 of y"), all)
+        XCTAssertTrue(all.contains("; usable (every term"), all)
+        for line in c.lines { XCTAssertLessThanOrEqual(line.count, FactoryCalibration.lineLength) }
+    }
+
+    func testWhatIsNotACalibrationIsNotTaken() {
+        XCTAssertNil(FactoryCalibration.parse(text: nil))
+        XCTAssertNil(FactoryCalibration.parse(text: ""))
+        XCTAssertNil(FactoryCalibration.parse(text: "nope"))
+        XCTAssertNil(FactoryCalibration.parse(text: "[1, 2]"))
+        // An object without the parts: taken, with nothing in it.
+        let bare = FactoryCalibration.parse(text: "{\"IMU\":{\"device_1\":{\"imu_intrinsics\":{\"gyro_calib_mat\":[1,0,0]}}},\"display\":{\"target_q_left_display\":[0,0,0,0]}}")
+        XCTAssertNotNil(bare)
+        XCTAssertNil(bare?.gyroMatrix, "three numbers are not a matrix")
+        XCTAssertNil(bare?.displayLeft, "a zero quaternion is not a turn")
+        XCTAssertTrue(bare?.lines.contains { $0.hasPrefix("no gyro matrix") } ?? false)
+        XCTAssertTrue(bare?.lines.contains { $0.hasPrefix("no display orientation") } ?? false)
+    }
+
+    func testAnAnswerOfTwoHundredKilobytesComesThroughTheFramer() throws {
+        // The calibration padded to the size the glasses send, in an answer to 10015 fed in pieces.
+        let padded = String(Self.json.dropLast()) + ",\"pad\":\"" + String(repeating: "x", count: 200_000) + "\"}"
+        let inner = ControlWire.pbMessage(2, Array(padded.utf8))
+        let pb = ControlWire.pbMessage(4, inner)
+        let n = 4 + pb.count
+        var frame: [UInt8] = [0x27, 0x1F, UInt8(n >> 24 & 0xFF), UInt8(n >> 16 & 0xFF), UInt8(n >> 8 & 0xFF), UInt8(n & 0xFF), 0, 0, 0, 9]
+        frame += pb
+        let framer = ControlWire.Framer()
+        var got = [ControlWire.Answer]()
+        var i = 0
+        while i < frame.count {
+            let end = min(frame.count, i + 65536)
+            got += framer.feed(Array(frame[i..<end]))
+            i = end
+        }
+        XCTAssertEqual(got.count, 1)
+        let a = try XCTUnwrap(got.first)
+        XCTAssertEqual(a.type, ControlWire.calibrationGet)
+        XCTAssertEqual(a.id, 9)
+        XCTAssertEqual(a.result, 0)
+        XCTAssertTrue(a.shaped)
+        XCTAssertEqual(a.text?.utf8.count, padded.utf8.count)
+        let c = try XCTUnwrap(FactoryCalibration.parse(text: a.text))
+        XCTAssertEqual(c.gyroMatrix?.count, 9)
+        XCTAssertTrue(c.lines.joined().contains("pad"), "named at the top level")
+        XCTAssertFalse(c.lines.joined().contains("xxxxxxxx"), "but not written out")
+    }
+
+    func testASavedOffsetStartsTheGyroUntilItIsMeasured() {
+        let f = HeadFusion(axes: .one)
+        XCTAssertEqual(f.biasState, HeadFusion.BiasState(ready: false, seeded: false, readyAtS: nil, radS: SIMD3(0, 0, 0), rests: 0))
+        // More than the still check itself would take (3 deg/s on a One), or not a number: not taken.
+        XCTAssertFalse(f.seedBias(SIMD3(0.06, 0, 0)))
+        XCTAssertFalse(f.seedBias(SIMD3(0, .nan, 0)))
+        XCTAssertFalse(f.biasState.seeded)
+        let saved = SIMD3<Double>(0.01, -0.02, 0.005)
+        XCTAssertTrue(f.seedBias(saved))
+        XCTAssertEqual(f.biasState, HeadFusion.BiasState(ready: false, seeded: true, readyAtS: nil, radS: saved, rests: 0))
+        // Still for 2.5 s with another offset on the raw gyro: the first two still seconds replace the saved one whole.
+        var t: UInt64 = 1_000_000
+        for _ in 0..<2500 {
+            f.report(ImuSample(timestampNs: t, gyro: SIMD3(0.02, 0.01, -0.01), accel: SIMD3(0, -9.8, 0)), arrived: Double(t) / 1e9)
+            t += 1_000_000
+        }
+        let b = f.biasState
+        XCTAssertTrue(b.ready)
+        XCTAssertFalse(b.seeded)
+        XCTAssertEqual(b.rests, 1)
+        // The One's axes: raw y and z change sign.
+        XCTAssertEqual(b.radS.x, 0.02, accuracy: 1e-9)
+        XCTAssertEqual(b.radS.y, -0.01, accuracy: 1e-9)
+        XCTAssertEqual(b.radS.z, 0.01, accuracy: 1e-9)
+        XCTAssertEqual(b.readyAtS ?? -1, 2.0, accuracy: 0.01)
+        XCTAssertTrue(f.biasReady)
+        XCTAssertFalse(f.seedBias(saved), "not once it has been measured")
+        XCTAssertEqual(f.biasState.radS.x, 0.02, accuracy: 1e-9)
+    }
+
+    func testTheFactoryGyroMatrixIsAppliedToTheRawGyro() {
+        let identity: [Double] = [1, 0, 0, 0, 1, 0, 0, 0, 1]
+        XCTAssertTrue(HeadFusion.usableGyroMatrix(identity))
+        XCTAssertFalse(HeadFusion.usableGyroMatrix([1, 0, 0, 0, 1, 0, 0, 0]))
+        XCTAssertFalse(HeadFusion.usableGyroMatrix([1.06, 0, 0, 0, 1, 0, 0, 0, 1]))
+        XCTAssertFalse(HeadFusion.usableGyroMatrix([1, 0, 0, 0, .nan, 0, 0, 0, 1]))
+        let w = 200 * Double.pi / 180
+        func lastGyro(_ m: [Double]?, expectInUse: Bool) -> SIMD3<Double> {
+            let f = HeadFusion(axes: .one)
+            XCTAssertEqual(f.setGyroMatrix(m), expectInUse)
+            var t: UInt64 = 1_000_000
+            for _ in 0..<100 {
+                // A turn about the raw y that the raw z also reads 4 percent of.
+                f.report(ImuSample(timestampNs: t, gyro: SIMD3(0, w, 0.04 * w), accel: SIMD3(0, -9.8, 0)), arrived: Double(t) / 1e9)
+                t += 1_000_000
+            }
+            return f.lastGyro
+        }
+        // As it reads: the One's axes only (raw y and z change sign).
+        let plain = lastGyro(nil, expectInUse: false)
+        XCTAssertEqual(plain.y, -w, accuracy: 1e-12)
+        XCTAssertEqual(plain.z, -0.04 * w, accuracy: 1e-12)
+        // The matrix's third row takes the 4 percent of y back off z, before the axes.
+        let fixed = lastGyro([1, 0, 0, 0, 1, 0, 0, -0.04, 1], expectInUse: true)
+        XCTAssertEqual(fixed.x, 0, accuracy: 1e-12)
+        XCTAssertEqual(fixed.y, -w, accuracy: 1e-12)
+        XCTAssertEqual(fixed.z, 0, accuracy: 1e-12)
+        // One that is not near the identity is not used, and none is then in use.
+        let refused = lastGyro([2, 0, 0, 0, 1, 0, 0, 0, 1], expectInUse: false)
+        XCTAssertEqual(refused.z, -0.04 * w, accuracy: 1e-12)
+    }
+
+    func testTheOffsetsLineSaysWhereItCameFrom() {
+        let measured = HeadFusion.BiasState(ready: true, seeded: false, readyAtS: 12.34, radS: SIMD3(0.01, 0, -0.01), rests: 1)
+        let m = HostRenderTestPlan.biasLine(measured, when: "as the poses start")
+        XCTAssertTrue(m.hasPrefix("host render test: the gyro's offset as the poses start: x +0.573, y +0.000, z -0.573 deg/s; first measured 12.3 s"), m)
+        XCTAssertTrue(m.hasSuffix("1 still spell of two seconds so far"), m)
+        let seeded = HeadFusion.BiasState(ready: false, seeded: true, readyAtS: nil, radS: SIMD3(0.01, 0, -0.01), rests: 0)
+        XCTAssertTrue(HostRenderTestPlan.biasLine(seeded, when: "as the test ends").contains("z -0.573 deg/s, the one saved last time; not measured in this run yet"))
+        let none = HeadFusion.BiasState(ready: false, seeded: false, readyAtS: nil, radS: SIMD3(0, 0, 0), rests: 0)
+        XCTAssertTrue(HostRenderTestPlan.biasLine(none, when: "as the test ends").contains("as the test ends: not known"))
+    }
+
+    func testTheOptionSaysSoAndIsOffUnlessAsked() {
+        var o = PoseTiming.Options()
+        XCTAssertFalse(o.factoryGyro)
+        XCTAssertFalse(PoseTiming.Options.baseline.factoryGyro)
+        XCTAssertFalse(o.description.contains("gyro matrix"))
+        o.factoryGyro = true
+        XCTAssertTrue(o.description.hasSuffix(", the factory's gyro matrix"))
+    }
+}
