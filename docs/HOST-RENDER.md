@@ -250,9 +250,11 @@ model the name is a higher display rate bought with half the rows). The test now
 log is on (if it opened), so their own lines may name what the read ran (lines with "boost" in them are kept). With
 "Frame Rate Boost: ask for it" (off by default) it sets 10353 = 1 only if that read is a plain flag reading off
 (`SettingsControl.plainFlag`: result 0, the usual shape of answer, no text, no second value), reads it back, logs the
-screen's mode again, and as the test ends sets it off before scene mode 0: paced as every set, twice at most, counted
+screen's mode again (with the switch on), and as the test ends sets it off before scene mode 0: paced as every set, twice at most, counted
 as off only when the off itself answers result 0 and the read agrees. Until then a note is kept across launches, and
-the next run of the test sets it off again first, whatever its switch says. Not covered: the note is not tied to one
+the next run of the test that gets a plain answer to its read sets it off again first, whatever its switch says, and
+does not ask for it again until that off is confirmed. A set the glasses refuse outright, still reading off, leaves no
+note. Scene mode 0 waits the usual gap after the off. Not covered: the note is not tied to one
 pair of glasses, and if the set changes the display's mode or re-plugs it, the run ends there (the log then shows the
 new mode) rather than going on to host render.
 The tilt and the drops are there from Follow and at 90 Hz too, so the glasses' Anchor is not known to be their cause.

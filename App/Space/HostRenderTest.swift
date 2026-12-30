@@ -212,7 +212,7 @@ final class HostRenderTest: ObservableObject {
             : "10281 = 1 then empty (scene mode, empty first if it may have been left on; before the record and poses, and "
                 + "once more empty then 1 if host render comes up at 60 Hz)"
         let boostSends = timing.askBoost
-            ? "; sets 10353 = 1 (Frame Rate Boost on, only if its read answers result 0 and off) and 10353 empty at the end (off again)"
+            ? "; sets 10353 = 1 (Frame Rate Boost on, only if its read answers result 0 and off) and 10353 empty at the end (off again), and first of all if an earlier run of this test left it on"
             : "; sets 10353 empty (Frame Rate Boost off) only if an earlier run of this test left it on"
         AppLog.line("host render test: start: 3D side by side 3840x1080, \(Int(HostRenderTestPlan.runS)) s of host render. Sends: "
                     + "reads 10273 (3D), 10404 (Spatial Anchor), 10277 (Ultrawide), 10397 and 10400 (the glasses' picture size and "
@@ -390,11 +390,14 @@ final class HostRenderTest: ObservableObject {
         guard healthy() else { return }
 
         // 3b. Build 27: Frame Rate Boost read (the glasses' log names what the read ran), and set on only if asked
-        // and the read answered a plain off. Set off again with the test's scene mode 0.
+        // and the read answered a plain off. Set off again as the test ends, before its scene mode 0.
         if timing.askBoost { status = L("Asking for Frame Rate Boost…") }
         if let b = await GlassesControl.shared.testStep(.boost(link: links, ask: timing.askBoost), timeoutS: 25) {
             if timing.askBoost {
-                AppLog.line("host render test: Frame Rate Boost " + (b.ok ? "set on and read back on" : "not set on by this run (the lines above say why); the test goes on without it"))
+                let boostSaid: String = b.ok ? "set on and read back on"
+                    : (b.sent ? "set on was sent but not confirmed (the lines above): it may or may not be on"
+                              : "not sent (the lines above say why); the test goes on without it")
+                AppLog.line("host render test: Frame Rate Boost " + boostSaid)
                 // Whatever it did to the display: the screen's mode again, a moment after.
                 try? await Task.sleep(nanoseconds: 1_500_000_000)
                 logScreen()
@@ -403,7 +406,9 @@ final class HostRenderTest: ObservableObject {
             AppLog.line("host render test: Frame Rate Boost: no answer from the settings thread; the test goes on")
         }
         guard healthy() else {
-            if timing.askBoost { AppLog.line("host render test: the run ends after Frame Rate Boost's step: if it was set on, the display or the control link changed with it (the lines above)") }
+            if timing.askBoost {
+                AppLog.line("host render test: the run ends after Frame Rate Boost's step (\(stopWhy ?? "no reason noted")); if it was set on, see whether the display or the control link changed with it")
+            }
             return
         }
 
@@ -978,7 +983,8 @@ final class HostRenderTest: ObservableObject {
         // link, then turns the glasses' log off.
         // With scene mode 1 never sent the poses alone started host render: scene mode 0 goes out all the same.
         let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries,
-                                                                 posesOnLink: streaming && !sceneAsked ? links : nil), timeoutS: 30)
+                                                                 posesOnLink: streaming && !sceneAsked ? links : nil),
+                                                         timeoutS: timing.askBoost ? 45 : 30) // Frame Rate Boost's off comes first
         let posesOnly = "scene mode 1 was never sent, and the glasses leave host render when the record and the poses stop"
         if let off, let r = off.result {
             AppLog.line("host render test: scene mode 0 answered, result \(r)")

@@ -199,7 +199,8 @@ public final class SettingsControl: @unchecked Sendable {
     /// Build 27: the host render test set Frame Rate Boost on in this run (settings thread), to be set off as it ends.
     private var boostSetByTest = false
     /// The test set Frame Rate Boost on and its off was not confirmed since, kept across launches (a lost link, a
-    /// quit). The next run of the test that reads it on sets it off, whatever its switch says.
+    /// quit). The next run of the test that gets a plain answer to its read sets it off first, whatever its switch
+    /// says and whether it reads on or off (the read is not known to follow the set).
     static let boostLeftOnKey = "PXRFrameRateBoostLeftOn"
     private static var boostLeftOn: Bool {
         get { UserDefaults.standard.bool(forKey: boostLeftOnKey) }
@@ -1117,6 +1118,8 @@ extension SettingsControl {
         /// The re-entry: whether scene mode 1 is taken (or may be) after it. linkAge: whether scene mode 1 may be on
         /// now (taken, or left on by an earlier run whose closing 0 went unanswered).
         public var sceneHeld: Bool?
+        /// Build 27, the boost step: its set on (10353 = 1) went out, answered or not.
+        public var sent = false
 
         public init(ok: Bool, result: Int? = nil, stereo: Int? = nil, linkOpenS: Double? = nil) {
             self.ok = ok
@@ -1260,9 +1263,11 @@ extension SettingsControl {
                 plog("host render test: Frame Rate Boost (10352, read only): no answer; nothing set")
                 return answer
             }
-            plog("host render test: Frame Rate Boost (10352, read only): result \(before.result), value \(before.value.map { String(format: "%.0f", $0) } ?? "none (0)")"
-                 + (before.shaped ? "" : ", not the usual shape of answer") + (before.text == nil ? "" : ", a text or message where the flag would be")
-                 + (before.value2 == nil ? "" : ", a second value"))
+            let readValue: String = before.value.map { String(format: "%.0f", $0) } ?? "none (0)"
+            let readShape: String = before.shaped ? "" : ", not the usual shape of answer"
+            let readText: String = before.text == nil ? "" : ", a text or message where the flag would be"
+            let readSecond: String = before.value2 == nil ? "" : ", a second value"
+            plog("host render test: Frame Rate Boost (10352, read only): result \(before.result), value \(readValue)" + readShape + readText + readSecond)
             answer.result = before.result
             guard Self.plainFlag(before) != nil else {
                 plog("host render test: Frame Rate Boost: the read is not a plain off or on; nothing set, and nothing more asked of it")
@@ -1287,6 +1292,10 @@ extension SettingsControl {
                 testBoostOff(l)
             }
             guard ask else { return answer }
+            guard !Self.boostLeftOn else {
+                plog("host render test: Frame Rate Boost: an earlier run's off is still not confirmed; not set on in this run")
+                return answer
+            }
             paceSet()
             jobsLock.lock()
             let still = !testOver && run == testRun && !leaving
@@ -1301,10 +1310,19 @@ extension SettingsControl {
             boostSetByTest = true
             let a: ControlWire.Answer? = (try? l.request("Frame Rate Boost on (10353 = 1)") { try ControlWire.boostSetFrame($0, on: true) }) ?? nil
             lastSetAt = Date()
+            answer.sent = true
             let after = l.closed ? nil : l.get(ControlWire.boostGet)
+            let readBack: Int? = after.flatMap({ Self.plainFlag($0) })
             plog("host render test: Frame Rate Boost set on: result \(Self.show(a?.result)); read back: result \(Self.show(after?.result)), value \(Self.show(after?.flag))")
             answer.result = a?.result
-            answer.ok = a?.result == 0 && after.flatMap({ Self.plainFlag($0) }) == 1
+            answer.ok = a?.result == 0 && readBack == 1
+            // Refused outright and still reading off: nothing was changed, so nothing is noted or put back. (The note
+            // was clear before the ask, or the ask would not have gone out.)
+            if let r = a?.result, r != 0, readBack == 0 {
+                plog("host render test: Frame Rate Boost: the glasses refused the set (result \(r)) and still read off; nothing to put back")
+                Self.boostLeftOn = false
+                boostSetByTest = false
+            }
         case .sceneOn(_, let beforeRecord):
             let age = Date().timeIntervalSince(linkOpenedAt)
             guard age >= HostRenderTestPlan.minUpS else {
@@ -1432,27 +1450,32 @@ extension SettingsControl {
     /// Build 27: Frame Rate Boost off again (10353, an empty request) and read back, if this run set it on: after the
     /// usual gap between sets, up to boostOffTries times. Off taken with result 0 and read back as a plain off,
     /// boostLeftOn is cleared; else it stays, and the next run of the test sets it off again.
-    private func testBoostOff(_ l: ControlLink) {
-        guard boostSetByTest else { return }
+    /// True when an off went out (so the next set waits its gap).
+    @discardableResult
+    private func testBoostOff(_ l: ControlLink) -> Bool {
+        guard boostSetByTest else { return false }
         boostSetByTest = false
+        var sent = false
         for attempt in 1...Self.boostOffTries {
             guard !l.closed else {
                 plog("host render test: Frame Rate Boost: the control link is closed; it may be left on. The next run of the test sets it off")
-                return
+                return sent
             }
             // The usual gap after the last set (the on itself, at the soonest): a set sent sooner was refused before.
             paceSet()
             let a: ControlWire.Answer? = (try? l.request("Frame Rate Boost off (10353, empty)", wait: 2) { try ControlWire.boostSetFrame($0, on: false) }) ?? nil
             lastSetAt = Date()
+            sent = true
             let after = l.closed ? nil : l.get(ControlWire.boostGet, wait: 2)
             // Off only when the off itself was taken and the read agrees.
             let off = a?.result == 0 && after.flatMap({ Self.plainFlag($0) }) == 0
             if off { Self.boostLeftOn = false }
             plog("host render test: Frame Rate Boost set off (try \(attempt) of \(Self.boostOffTries)): result \(Self.show(a?.result)); read back: result \(Self.show(after?.result)), value \(Self.show(after?.flag))"
                  + (off ? "" : "; not confirmed off"))
-            if off { return }
+            if off { return sent }
         }
         plog("host render test: Frame Rate Boost may be left on; the next run of the test sets it off again")
+        return sent
     }
 
     static let boostOffTries = 2
@@ -1469,7 +1492,7 @@ extension SettingsControl {
     private func testSceneOff(_ l: ControlLink, tries: Int, byPoses: Bool) -> Int? {
         // Build 27: Frame Rate Boost off first, if this run set it on, while the glasses' log is still on. Before scene
         // mode 0, not after: the poses still go until this step is done, and they alone would start host render again.
-        testBoostOff(l)
+        let boostOffSent = testBoostOff(l)
         defer {
             if netLogOn {
                 if !l.closed { _ = try? l.request("net log off (10280, empty)") { try ControlWire.netLogFrame($0, on: false) } }
@@ -1484,6 +1507,8 @@ extension SettingsControl {
         if !sceneSent && !Self.sceneLeftOn {
             plog("host render test: scene mode 1 was never sent, but the poses alone start host render; scene mode 0 all the same")
         }
+        // After a Frame Rate Boost off just before, the usual gap: a set sent sooner was refused before.
+        if boostOffSent { paceSet() }
         var result: Int?
         for attempt in 1...max(1, tries) {
             if l.closed { break }
