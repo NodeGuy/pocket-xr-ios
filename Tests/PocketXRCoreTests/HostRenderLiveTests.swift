@@ -43,6 +43,10 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(blocked { $0.linkUp = false }, .noLink)
         XCTAssertEqual(blocked { $0.sensorStreaming = false }, .noSensor)
         XCTAssertEqual(blocked { $0.ultrawide = 1 }, .ultrawide)
+        XCTAssertEqual(blocked { $0.spaceMode = 1 }, .follow, "the glasses' Follow: host render pauses")
+        XCTAssertNil(blocked { $0.spaceMode = 0 }, "Anchor")
+        XCTAssertNil(blocked { $0.spaceMode = nil }, "not read yet: the watch stops it if it reads Follow")
+        XCTAssertEqual(Plan.status(.follow).text, "Paused: turn Anchor on in the glasses' menu for host render")
         XCTAssertEqual(blocked { $0.screenWidth = 1920; $0.screenHeight = 1080 }, .not3D(width: 1920, height: 1080, picked: false))
         XCTAssertEqual(blocked { $0.screenWidth = 1920; $0.screenHeight = 1200; $0.screenSizePicked = true },
                        .not3D(width: 1920, height: 1200, picked: true))
@@ -100,21 +104,27 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(unknown.status.text, "Starting…")
     }
 
-    /// Build 36: at 60 Hz with the space mode (10421) reading 1, Anchor is off: the line says to turn it on.
-    func testThe60HzNoteFollowsTheSpaceMode() {
+    /// Build 37: the glasses' Follow (10421 reads 1) pauses host render (it flashed every 3 s there in build 36); Anchor
+    /// back on starts it again. At 60 Hz with Anchor not read, the line gives no advice.
+    func testFollowPausesHostRenderAndAnchorResumesIt() {
         var m = Plan.Machine()
         var c = ready()
-        c.spaceMode = 1
+        c.spaceMode = 0
         XCTAssertEqual(m.update(c, now: 0), .start)
         m.began()
-        m.measured(hz: 60)
-        XCTAssertEqual(m.status.text, "Host render on, 60 Hz (turn Anchor on in the glasses' menu for 120 Hz)")
-        c.spaceMode = 0
-        _ = m.update(c, now: 3)
         m.measured(hz: 120)
-        XCTAssertEqual(m.status.text, "Host render on, 120 Hz", "Anchor back on: 120 Hz, host render still on (build 35)")
+        XCTAssertEqual(m.status.text, "Host render on, 120 Hz")
+        c.spaceMode = 1
+        XCTAssertEqual(m.update(c, now: 3), .stop(Plan.Block.follow.reason))
+        m.stopped(now: 3.5)
+        XCTAssertEqual(m.update(c, now: 4), .none)
+        XCTAssertEqual(m.status.text, "Paused: turn Anchor on in the glasses' menu for host render")
+        XCTAssertEqual(m.failedStarts, 0, "a pause for Follow is not a failed start")
+        c.spaceMode = 0
+        XCTAssertEqual(m.update(c, now: 6), .start, "Anchor back on: at once")
+        m.began()
         c.spaceMode = nil
-        _ = m.update(c, now: 6)
+        _ = m.update(c, now: 7)
         m.measured(hz: 60)
         XCTAssertEqual(m.status.text, "Host render on, 60 Hz (120 Hz seen with Anchor on in the glasses' menu)",
                        "not read: no advice")
@@ -323,7 +333,7 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(Plan.status(.not3D(width: 1920, height: 1080, picked: true)).text,
                        "Waiting for 3D side by side: set Screen size to Automatic")
         let all: [Plan.Block] = [.switchOff, .testRunning, .background, .notOne, .desktop, .steady, .pcVr, .smoothFollow,
-                                 .headTrackingOff, .noScreen, .noLink, .noSensor, .ultrawide,
+                                 .headTrackingOff, .noScreen, .noLink, .noSensor, .ultrawide, .follow,
                                  .not3D(width: 0, height: 0, picked: false)]
         for b in all where b != .switchOff {
             XCTAssertFalse(Plan.status(b).text.isEmpty, "\(b) has a line")

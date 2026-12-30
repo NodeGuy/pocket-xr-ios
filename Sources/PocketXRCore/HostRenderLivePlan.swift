@@ -77,6 +77,11 @@ public enum HostRenderLivePlan {
         case noLink
         case noSensor
         case ultrawide
+        /// Build 37: the glasses' Follow (10421 reads 1). Build 36 on the 1S: in Follow the glasses take the picture back
+        /// for their own tracker every 3 s or so (scene mode 1 to 0 and back in ~30 ms, perception 100 to 2 to 100, a
+        /// recenter refused with error 4), a flash each time, and the display runs at 60 Hz. With Anchor on it held. So
+        /// host render pauses in Follow and the app draws the head's turn itself, as with the switch off.
+        case follow
         /// The screen isn't 3840x1080: 3D side by side asked for (as the Space always asks) and not come yet.
         case not3D(width: Int, height: Int, picked: Bool)
 
@@ -96,6 +101,7 @@ public enum HostRenderLivePlan {
             case .noLink: return "the glasses' control link is closed"
             case .noSensor: return "the glasses' head tracking stream is down"
             case .ultrawide: return "the glasses are in Ultrawide"
+            case .follow: return "the glasses are in Follow (10421 reads 1), where they take the picture back every few seconds"
             case let .not3D(w, h, picked):
                 return "the glasses' screen is \(w)x\(h), not 3840x1080 side by side" + (picked ? " (a Screen size is picked in Settings)" : "")
             }
@@ -117,6 +123,8 @@ public enum HostRenderLivePlan {
         if !c.linkUp { return .noLink }
         if !c.sensorStreaming { return .noSensor }
         if c.ultrawide == 1 { return .ultrawide }
+        // Not read yet (nil) doesn't block, as with Ultrawide: the 3 s watch stops it within seconds if it reads 1.
+        if c.spaceMode == 1 { return .follow }
         if !HostRenderTestPlan.isSideBySide(width: c.screenWidth, height: c.screenHeight) {
             return .not3D(width: c.screenWidth, height: c.screenHeight, picked: c.screenSizePicked)
         }
@@ -333,6 +341,7 @@ public enum HostRenderLivePlan {
         case .noLink: return Status("Waiting for the glasses' control link")
         case .noSensor: return Status("Waiting for head tracking from the glasses")
         case .ultrawide: return Status("Off while the glasses are in Ultrawide")
+        case .follow: return Status("Paused: turn Anchor on in the glasses' menu for host render")
         case let .not3D(_, _, picked):
             return picked ? Status("Waiting for 3D side by side: set Screen size to Automatic")
                 : Status("Waiting for 3D side by side (3840x1080)")
