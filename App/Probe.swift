@@ -161,7 +161,8 @@ final class Probe: @unchecked Sendable {
     private var gyroMatrix: [Double]?
     /// The still spells already seen, of which fusion, the offset then, and whether its saving has been logged (the
     /// sensor stream's thread only).
-    private var biasSeen: (rests: Int, fusion: ObjectIdentifier?, radS: SIMD3<Double>, said: Bool) = (0, nil, SIMD3(0, 0, 0), false)
+    /// The fusion itself is held, not its address: a later fusion could be given a freed one's.
+    private var biasSeen: (rests: Int, fusion: HeadFusion?, radS: SIMD3<Double>, said: Bool) = (0, nil, SIMD3(0, 0, 0), false)
     /// Two still spells one after the other agree when the offset moved by less than this on every axis, rad/s (0.1
     /// deg/s; the second spell counts half, so the spell itself read within 0.2 of the first).
     private static let biasAgreeRadS = 0.1 * Double.pi / 180
@@ -175,12 +176,12 @@ final class Probe: @unchecked Sendable {
         lock.unlock()
         let b = f.biasState
         // A fusion made since the stream opened (other axes) has all its spells since then.
-        let since: Int = at.fusion == ObjectIdentifier(f) ? max(0, b.rests - at.rests) : b.rests
+        let since: Int = at.fusion === f ? max(0, b.rests - at.rests) : b.rests
         return (b, since)
     }
 
     /// The fusion's still spells when the sensor stream last opened, and which fusion.
-    private var biasAtOpen: (rests: Int, fusion: ObjectIdentifier?) = (0, nil)
+    private var biasAtOpen: (rests: Int, fusion: HeadFusion?) = (0, nil)
 
     /// Build 29: the sensor stream open now has sent its reports: 250 of them, the last within half a second. The
     /// factory calibration is read only then (SettingsControl.trackingReporting).
@@ -212,12 +213,12 @@ final class Probe: @unchecked Sendable {
     /// one that agrees with the offset before it is saved for the next run: one spell alone may be a slow steady
     /// turn that the still check took for the gyro's offset (it takes up to 3 deg/s on a One), and saved, that would
     /// start every later run wrong.
-    private func noteBias(_ b: HeadFusion.BiasState, fusion id: ObjectIdentifier, axes a: HeadFusion.Axes, sinceOpenS: Double) {
+    private func noteBias(_ b: HeadFusion.BiasState, fusion f: HeadFusion, axes a: HeadFusion.Axes, sinceOpenS: Double) {
         let d: SIMD3<Double> = b.radS * (180 / Double.pi)
         let value: String = String(format: "x %+.3f, y %+.3f, z %+.3f deg/s", d.x, d.y, d.z)
-        if id != biasSeen.fusion {
+        if f !== biasSeen.fusion {
             AppLog.line(String(format: "probe: the gyro's offset measured in two still seconds, %.1f s after the sensor stream opened: ", sinceOpenS) + value)
-            biasSeen = (b.rests, id, b.radS, false)
+            biasSeen = (b.rests, f, b.radS, false)
             return
         }
         let moved: SIMD3<Double> = b.radS - biasSeen.radS
@@ -230,7 +231,7 @@ final class Probe: @unchecked Sendable {
                 AppLog.line("probe: the gyro's offset, \(value), saved for the next run (two still spells agree)")
             }
         }
-        biasSeen = (b.rests, id, b.radS, said)
+        biasSeen = (b.rests, f, b.radS, said)
     }
 
     /// The last recentre's tilt (Android 1.6.41): the wallpaper is drawn with it taken back off, so it stays level.
@@ -396,7 +397,7 @@ final class Probe: @unchecked Sendable {
         Probe.seedBias(fresh, axes: freshAxes)
         let restsAtOpen: Int = fresh.biasState.rests
         lock.lock()
-        biasAtOpen = (restsAtOpen, ObjectIdentifier(fresh))
+        biasAtOpen = (restsAtOpen, fresh)
         lock.unlock()
         var windowStart = ProcessInfo.processInfo.systemUptime
         let opened = windowStart
@@ -489,9 +490,8 @@ final class Probe: @unchecked Sendable {
                 }
                 // Build 29: each still spell's offset is looked at, and saved once two agree.
                 let b = f.biasState
-                let id = ObjectIdentifier(f)
-                if b.ready, b.rests != biasSeen.rests || id != biasSeen.fusion {
-                    noteBias(b, fusion: id, axes: fAxes, sinceOpenS: now - opened)
+                if b.ready, b.rests != biasSeen.rests || f !== biasSeen.fusion {
+                    noteBias(b, fusion: f, axes: fAxes, sinceOpenS: now - opened)
                 }
             }
         }

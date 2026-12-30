@@ -335,11 +335,16 @@ in a turn then ran on a gyro with its offset still in). Which of these it was is
 
 **Build 29 (read only towards the glasses; one command more, 10015):**
 
-- **The factory calibration is read** from a One once in a run of the app (twice at most, if the first try gives
-  none): control request 10015 with an empty request, answered with a JSON of about 200 KB. Android reads it from the
+- **The factory calibration is read** from a One once (twice at most, if the first try gives none, and then only on
+  another control link; picking other glasses or axes in the app starts the count again): control request 10015 with an empty request, answered with a JSON of about 200 KB. Android reads it from the
   Aura and the One family (0.5.65, `FactoryCalibration.kt`) and xreal-spatial-desk from a 1S (`xreal.py`,
   `GET_CONFIG`). **Only while the head tracking stream is reporting**, three seconds or more into the control link,
-  with nothing else waiting on the settings thread, and never during the host render test. Android 1.6.40 found why
+  with nothing else waiting on the settings thread, and never begun during the host render test (one begun just
+  before may still be waiting for its answer, 6 s at most; outside the test it may hold one settings job back that
+  long). **Start the test ten seconds or more after plugging in**: pressed sooner, the read has not happened, cannot
+  until the test ends, and "The factory's" then runs the gyro as it reads (the log says so; the phone does not).
+  The calibration kept is the first pair's read: a second pair plugged in later in the same run would get the
+  first's matrix. Android 1.6.40 found why
   on an Aura: the read sent 20 ms after the tracking stream connected, before its first report, left that stream
   silent until a re-plug. Logged as "settings:
   factory calibration: ...": the top level keys, the IMU's and the displays' small values as they are (the serial left
@@ -355,7 +360,8 @@ in a turn then ran on a gyro with its offset still in). Which of these it was is
   everywhere, not only the test. Before, a fresh start ran on the raw gyro until then: a tilt held in a turn drifts
   by the whole offset, and outside a hold the accelerometer holds the tilt off by the offset over its gain. It is
   saved only once two still spells one after the other agree within 0.1 deg/s: the still check takes up to 3 deg/s on
-  a One, so one spell alone may be a slow steady turn. Known and left: every One family pair shares one saved offset,
+  a One, so one spell alone may be a slow steady turn (a steady turn of four seconds or more still passes, and lasts
+  until two later spells agree). Known and left: every One family pair shares one saved offset,
   and one learnt with the wrong axes picked is saved under the other kind's name; either lasts until two still
   seconds.
 - **"Gyro calibration: The factory's"** (off unless chosen): the calibration's gyro matrix on the raw gyro before the

@@ -71,9 +71,11 @@ public final class SettingsControl: @unchecked Sendable {
     private let jobsLock = NSLock()
     private let calibrationLock = NSLock()
     private var calibration: FactoryCalibration?
-    /// The calibration reads sent in this run of the app (the settings thread only), and the most there may be.
+    /// The calibration reads this control has sent (the settings thread only), the most there may be, and the control
+    /// link (State.linksOpened) the last one went out on: one try a link, so two tries never go to one dead link.
     private var calibrationTriesUsed = 0
     static let calibrationTriesMax = 2
+    private var calibrationTriedOnLink = 0
     /// The link has to have been open this long before the read, so what a new link sets up goes first.
     static let calibrationAfterS = 3.0
     private var jobs = [Job]()
@@ -483,24 +485,29 @@ public final class SettingsControl: @unchecked Sendable {
         state.sizeMax = ControlWire.believableSize(r.value2)
     }
 
-    /// Build 29, read only: the glasses' factory calibration (10015), asked for once in a run of the app (twice at
-    /// most, if the first gives none), logged (FactoryCalibration.lines) and kept (factoryCalibration). Nothing is set
-    /// and nothing in the tracking changes by it here.
+    /// Build 29, read only: the glasses' factory calibration (10015), asked for once by this control (twice at most,
+    /// if the first gives none, and then on another control link; a new pick of glasses or axes makes a new control,
+    /// which reads again), logged (FactoryCalibration.lines) and kept (factoryCalibration). Nothing is set and nothing
+    /// in the tracking changes by it here.
     ///
-    /// When: from the settings thread's idle turn, so after everything a new link sets up, never while the host render
-    /// test is live, with the link open calibrationAfterS, and only while the head tracking stream is sending
-    /// (trackingReporting). Android 1.6.40 (an Aura): the 225 KB read sent 20 ms after the tracking stream connected,
+    /// When: from the settings thread's idle turn, so after everything a new link sets up, never begun while the host
+    /// render test is live (one begun just before may still be waiting for its answer, 6 s at most, as the test's
+    /// first step waits), with the link open calibrationAfterS, and only while the head tracking stream is sending
+    /// (trackingReporting). Outside the test it may hold one settings job back by those 6 s. Android 1.6.40 (an Aura): the 225 KB read sent 20 ms after the tracking stream connected,
     /// before its first report, left that stream silent until a re-plug; Android has waited for the first report
     /// since. The One family only (as the axes say: an Aura taken for a One would get it too, which Android sends an
-    /// Aura as well). A second pair plugged in during one run of the app keeps the first pair's.
+    /// Aura as well). A second pair plugged in while this control lives keeps the first pair's: the calibration is not
+    /// tied to a pair (Android compares serials since 0.5.91; this app does not read the serial).
     private func readCalibrationIfDue() {
-        guard glasses.family == .one, calibrationTriesUsed < Self.calibrationTriesMax, let l = link, !l.closed,
+        guard glasses.family == .one, calibrationTriesUsed < Self.calibrationTriesMax,
+              calibrationTriedOnLink != state.linksOpened, let l = link, !l.closed,
               Date().timeIntervalSince(linkOpenedAt) >= Self.calibrationAfterS else { return }
         calibrationLock.lock()
         let have = calibration != nil
         calibrationLock.unlock()
         guard !have, trackingReporting() else { return }
         calibrationTriesUsed += 1
+        calibrationTriedOnLink = state.linksOpened
         let began = Date()
         guard let a = l.get(ControlWire.calibrationGet, wait: 6) else {
             plog("settings: factory calibration (10015, read only), try \(calibrationTriesUsed) of \(Self.calibrationTriesMax): no answer")

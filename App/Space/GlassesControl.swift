@@ -84,7 +84,7 @@ final class GlassesControl {
 
     var linked: Bool { control != nil && state.link }
 
-    /// Build 29: the glasses' factory calibration, once a control link has read it (SettingsControl.readCalibration).
+    /// Build 29: the glasses' factory calibration, once a control link has read it (SettingsControl.readCalibrationIfDue).
     var factoryCalibration: FactoryCalibration? { control?.factoryCalibration }
 
     /// The control link was started for the One family (host render's glasses).

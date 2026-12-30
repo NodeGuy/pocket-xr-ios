@@ -73,7 +73,7 @@ final class HostRenderTest: ObservableObject {
         let matrix: [Double]? = on ? GlassesControl.shared.factoryCalibration?.gyroMatrix : nil
         let inUse: Bool = Probe.shared.setGyroMatrix(matrix)
         let said: String = !on ? "not asked for; the gyro as it reads"
-            : inUse ? "in use on the raw gyro"
+            : inUse ? "in use on the raw gyro (as read earlier in this run of the app, from the glasses plugged in then)"
             : matrix == nil ? "asked for, but the glasses' calibration has not been read or has none; the gyro as it reads"
             : "asked for, but the glasses' is not near the identity; the gyro as it reads"
         guard said != factoryGyroSaid else { return }

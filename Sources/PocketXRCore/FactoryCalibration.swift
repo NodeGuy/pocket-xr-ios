@@ -139,7 +139,9 @@ public struct FactoryCalibration: Equatable, Sendable {
         for key in d.keys.sorted() {
             let name: String = prefix + key
             let lower: String = key.lowercased()
-            if lower == "fsn" || lower == "sn" || lower.contains("serial") {
+            // Anything that may name this pair of glasses: a serial, an id, a code, an address.
+            if lower == "fsn" || lower == "sn" || lower.contains("serial") || lower == "id" || lower.hasSuffix("_id") || lower.contains("uuid")
+                || lower.contains("code") || lower.contains("mac") || lower.contains("addr") {
                 out.append("\(name) = (left out)")
                 continue
             }
