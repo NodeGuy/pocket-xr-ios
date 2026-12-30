@@ -320,10 +320,18 @@ in a turn then ran on a gyro with its offset still in). Which of these it was is
 - The glasses' own log named the Frame Rate Boost read (`NRDpGetFrameRateBoostEnable`, enable false, result 0): the
   pair exists on the 1S, and reads off. Not yet set.
 
-**After a re-plug (2026-12-30, build 28, no report sent):** "lots of tilts" again. Two things a re-plug changes that
-could do it, not told apart yet: the glasses restart (their clock and their own state with it), and, if the app was
-started afresh too, the head tracking runs on the raw gyro until the head has been still for two seconds. Build 29
-logs the second.
+**After a re-plug (2026-12-30, build 28):** "lots of tilts" again. The report of that run, read afterwards:
+
+- **The app was not started afresh**: its log runs on through the re-plug, the test took "control link number 2", and
+  the gyro's offset measured in the run before was still in use. So an unknown offset does not explain this run.
+- **The glasses restarted** (their log's clock begins again) and were warmer: their log's temperature 1 read 44.6
+  where it read 30.3 at the same point of the run before. Android's table for an Aura moves the offset about 0.03
+  deg/s over 24 to 43 deg C, a tenth of a degree in a two second hold: far too little for a tilt that is seen.
+- **The run itself measured nothing**: 18 s of poses, one quick turn caught, its hold ended at the 2 s limit with the
+  head still moving (spread 2.4 deg, a poor reading).
+- What is left is the error the run before measured, a degree or two for a 60 degree turn, growing with the turn:
+  the pattern of gyro axes a degree or so out of square, which is what the factory's gyro matrix is for (build 29's
+  option). How many tilts are seen in a run would then follow how far and how fast the head was turned in it.
 
 **Build 29 (read only towards the glasses; one command more, 10015):**
 
