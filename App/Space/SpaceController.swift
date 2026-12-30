@@ -62,13 +62,14 @@ final class SpaceController: ObservableObject {
     private(set) var pointerDistance = SpaceLayout.defaultDistance
     private(set) var hover: SpaceHit?
     private(set) var head = Quat.identity
-    /// The time (host seconds) the frame just drawn was predicted for, while the host render test draws per frame.
+    /// The time (host seconds) the frame just drawn was predicted for, while host render draws per frame (the test, or
+    /// "Glasses hold the Space").
     private(set) var frameTarget = 0.0
-    /// The host render test's per-frame records with "the newest pose": the sample's own stamp (glasses' clock) the
-    /// frame was drawn from; 0 otherwise.
+    /// Host render's per-frame records with "the newest pose": the sample's own stamp (glasses' clock) the frame was
+    /// drawn from; 0 otherwise.
     private(set) var frameDeviceNs: UInt64 = 0
-    /// The frame just drawn followed the predicted head for the host render test's per-frame records (else it was drawn
-    /// straight ahead, or otherwise, and the fixed record, no turn, goes with it).
+    /// The frame just drawn followed the head for host render's per-frame records (else it was drawn straight ahead, or
+    /// otherwise, and the fixed record, no turn, goes with it).
     private(set) var headIsDrawnPerFrame = false
     /// Head tracking choices (Control Center): tracking on or off, stay in place or Smooth Follow; drawing smoothing
     /// and the Still lock on, as on the other platforms.
@@ -204,67 +205,9 @@ final class SpaceController: ObservableObject {
 
     var tracked: Bool { !steady && !desktop && tracking.headTracking && Probe.shared.snapshot.link == .streaming }
 
-    /// Host render (HostRender) is asked for: the setting, on glasses of the One family (proven on a 1S).
-    var hostRenderWanted: Bool { tracking.hostRender && Probe.shared.snapshot.axesOne }
-
-    /// Host render runs now: asked for, and the Space head tracked in the room (not Smooth Follow, whose windows follow
-    /// the head, which the glasses would undo). Each frame then carries its record and the head's poses stream.
-    var hostRenderActive: Bool { hostRenderUsed && tracked && !PcVrSession.shared.active && GlassesSceneDelegate.screen != nil }
-
-    /// Host render would run in this mode: asked for, and not Smooth Follow. The Space is then drawn in 2D.
-    private var hostRenderUsed: Bool { hostRenderWanted && tracking.trackingMode != .smoothFollow }
-
-    /// The glasses' display went away: the pose stream stops at once. Scene mode can't reach them now; the next link
-    /// turns it off if it is no longer wanted (SettingsControl).
-    func hostRenderGone() {
-        guard hostRenderWasActive else { return }
-        hostRenderWasActive = false
-        HostRenderLink.shared.stop()
-        GlassesControl.shared.setSceneMode(false)
-        AppLog.line("host render: off, the glasses' display is gone")
-    }
-    /// The host render test is starting: "Glasses hold the Space" is switched off and, if it was running, its pose
-    /// stream stops and scene mode 0 is queued now, before the test holds other settings jobs, so the glasses leave
-    /// scene mode 1 before the test asks for 3D (review N1).
-    func hostRenderOffForTest() {
-        if tracking.hostRender { setHostRender(false) }
-        guard hostRenderWasActive else { return }
-        hostRenderWasActive = false
-        HostRenderLink.shared.stop()
-        GlassesControl.shared.setSceneMode(false)
-        AppLog.line("host render: off, for the host render test (scene mode 0 queued before the test's steps)")
-    }
-    private var hostRenderWasActive = false
-    private var hostRenderStatsAt = 0.0
-
-    /// Starts or stops host render's pose stream and scene mode as it comes and goes; every 10 s a line of its poses.
-    private func keepHostRender(now: Double, view: SpaceView) {
-        // The frames that carry the record (2D, on the glasses' screen, decided for this frame before the tick) are the
-        // ones the poses and scene mode go with: none while the glasses are still switching out of 3D.
-        let on = view.hostRenderDrawn
-        if on != hostRenderWasActive {
-            hostRenderWasActive = on
-            if on { HostRenderLink.shared.start() } else { HostRenderLink.shared.stop() }
-            GlassesControl.shared.setSceneMode(on)
-            hostRenderStatsAt = now
-            _ = HostRenderLink.shared.takeStats()
-            AppLog.line(on ? "host render: on, the glasses hold the Space (2D, their late warp with the app's poses)" : "host render: off")
-            if on, let screen = GlassesSceneDelegate.screen {
-                // The glasses read records only at 60 or 72 Hz (xreal-spatial-desk's notes), one screen pixel per point.
-                let size = screen.currentMode?.size ?? .zero
-                let fps = screen.maximumFramesPerSecond
-                AppLog.line("host render: the glasses' screen \(Int(size.width))x\(Int(size.height)) at \(fps) Hz, scale \(screen.scale)"
-                            + (fps == 60 || fps == 72 ? "" : "; the glasses may not read records at this rate"))
-            }
-        }
-        if on, now - hostRenderStatsAt >= 10 {
-            let st = HostRenderLink.shared.takeStats()
-            AppLog.line(String(format: "host render: %.0f s: %d poses sent (%.0f/s), %d not sent; %@", now - hostRenderStatsAt, st.sent,
-                               Double(st.sent) / (now - hostRenderStatsAt), st.failed,
-                               HostRenderLink.shared.fed ? "the glasses warp with them" : "not reaching the glasses, frames shown as drawn"))
-            hostRenderStatsAt = now
-        }
-    }
+    /// Host render's engine (HostRenderEngine): the host render test's or "Glasses hold the Space"'s record on the
+    /// glasses' picture, and the pose timing the frames are drawn with while it is.
+    private var hostRender: HostRenderEngine { HostRenderEngine.shared }
 
     /// Desktop mode on glasses with head tracking: the flat desktop stays put in the room and the head looks round it
     /// (Mike, 18 Dec 2026: held to the head, Desktop mode felt stuck to it). On a monitor, a TV or glasses with no
@@ -280,24 +223,46 @@ final class SpaceController: ObservableObject {
         // Build 26, the roll by the glasses' warp: not this. The glasses turn the whole picture from the drawn pose to
         // the real one, so the wallpaper is drawn from the drawn pose as the windows are (the line below), or its
         // horizon would come out tilted wherever straight ahead was set off the level.
-        if let real = headWithRoll, HostRenderTest.shared.timing.noRoll {
+        if let real = headWithRoll, hostRender.options.noRoll {
             return PoseTiming.withoutRoll((Probe.shared.recentreTilt() * real).normalized)
         }
         return headTracked ? (Probe.shared.recentreTilt() * head).normalized : head
     }
 
-    /// The host render test with the roll left out of the drawing (build 25's "left out", build 26's "the glasses turn
-    /// it"): this frame's pose before its roll was taken out; else nil.
+    /// "Glasses hold the Space": the late frames on the phone since the last take, and the longest gap (seconds).
+    private var liveLateFrames = 0
+    private var liveLongestGap = 0.0
+    func takeLateFrames() -> (count: Int, longestS: Double) {
+        defer { liveLateFrames = 0; liveLongestGap = 0 }
+        return (liveLateFrames, liveLongestGap)
+    }
+
+    /// Build 34, review: the glasses' Spatial Anchor holds the picture while "Glasses hold the Space" is on and host
+    /// render isn't running (HostRenderLivePlan.anchorHoldsPicture): the Space is drawn head fixed, as in Steady mode.
+    private(set) var anchorHeld = false
+
+    /// Host render with the roll left out of the drawing (build 25's "left out", build 26's "the glasses turn it", which
+    /// "Glasses hold the Space" uses): this frame's pose before its roll was taken out; else nil.
     private var headWithRoll: Quat?
 
     /// Build 32: while the host render test draws its records, each second with any late frame on the phone (a gap
     /// between two frames of the display link over 1.5 frames, whatever was drawn in them) gets one line: how many,
     /// and the longest gap. A stutter at half the rate shows as well as a single stall. Gaps of 5 s or more are the
     /// app away, not a stall. (Timed when the link fires: a frame committed late after an on-time callback is not seen.)
+    /// Build 34: for "Glasses hold the Space", which runs for hours, they are only counted (takeLateFrames), for its
+    /// line of numbers, so the log keeps why it stopped.
     private func noteTickGap(now: Double, period: Double) {
         defer { lastTickAt = now }
-        guard lastTickAt > 0, HostRenderTest.shared.recordsDrawn else {
-            if lateInSecond > 0 {   // the test's last part-second
+        if lastTickAt > 0, hostRender.recordsDrawn, hostRender.owner == .live {
+            let gap = now - lastTickAt
+            if gap > period * 1.5, gap < 5 {
+                liveLateFrames += 1
+                liveLongestGap = max(liveLongestGap, gap)
+            }
+            return
+        }
+        guard lastTickAt > 0, hostRender.recordsDrawn else {
+            if lateInSecond > 0 {   // the run's last part-second
                 AppLog.line(String(format: "space: %d late frames in the last %.1f s, the longest %.0f ms after the one before",
                                    lateInSecond, now - secondAt, longestInSecond * 1000))
             }
@@ -344,22 +309,38 @@ final class SpaceController: ObservableObject {
         headIsDrawnPerFrame = false
         headWithRoll = nil
         frameDeviceNs = 0
-        // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D, and so is host render
-        // (its record is proven for one picture for both eyes).
-        let stereo = !desktop && !steady && !hostRenderUsed
+        // Full SBS (per-window depth) in the Space; Desktop and Steady are one flat picture in 2D. Host render (the test and
+        // "Glasses hold the Space") is proven in 3D side by side, so it stays in 3D too (build 34; the old switch's 2D
+        // is gone with it).
+        let stereo = !desktop && !steady
         if stereo != SpaceStereo.wanted {
             SpaceStereo.wanted = stereo
             AppLog.line("space: asking the glasses for \(stereo ? "3D side by side (per-window depth)" : "2D")")
             GlassesControl.shared.apply()
         }
+        // Only with "Glasses hold the Space" on (never in normal mode with it off, nor during the test).
+        let heldByAnchor = HostRenderLivePlan.anchorHoldsPicture(
+            switchOn: tracking.hostRender, oneFamily: GlassesControl.shared.isOne && Probe.shared.snapshot.axesOne,
+            anchor: GlassesControl.shared.state.anchor, testRunning: HostRenderTest.shared.running,
+            hostRenderDrawn: hostRender.recordsDrawn, headTurnDrawn: headTracked && !flatDrawn,
+            pcVr: PcVrSession.shared.active, onGlasses: onGlasses)
+        if heldByAnchor != anchorHeld {
+            anchorHeld = heldByAnchor
+            AppLog.line(heldByAnchor ? "space: Anchor on and host render not running: the glasses hold the picture, the app's head turn is left out"
+                                     : "space: the app's head turn is back in the drawing")
+        }
         if flatDrawn {
             // The glasses hold the canvas, or Desktop mode draws a flat desktop: the app draws head locked.
             head = .identity
-        } else if HostRenderTest.shared.recordsDrawn {
-            // The host render test's fixed record says no turn: the Space is drawn from straight ahead, and glasses that
-            // take host render turn it to the head themselves, so the windows stay put in the room. Drawn per frame, the
-            // Space follows the predicted head and each frame's record says that pose and the time it is for.
-            if HostRenderTest.shared.drawsPerFrame {
+        } else if heldByAnchor {
+            // The glasses' Spatial Anchor holds the picture in the room: drawn from straight ahead, as host render's
+            // fixed record frames are, so its start (straight ahead first, then per frame) follows on from this.
+            head = .identity
+        } else if hostRender.recordsDrawn {
+            // Host render's fixed record says no turn: the Space is drawn from straight ahead, and glasses that take host
+            // render turn it to the head themselves, so the windows stay put in the room. Drawn per frame, the Space
+            // follows the head and each frame's details say that pose and the time it is for.
+            if hostRender.drawsPerFrame {
                 // In the room, never Smooth Follow (its follow-relative pose isn't the streamed one, which the glasses
                 // would warp to and undo the follow) nor head scroll: the record must be the pose the glasses track.
                 var options = TrackingOptions(tracking)
@@ -368,7 +349,7 @@ final class SpaceController: ObservableObject {
                 // "The newest pose" (build 15): the newest sample's own orientation and stamp, unpredicted, unsmoothed and
                 // never Still-locked, so with no pose lead the record names exactly a pose the glasses were streamed.
                 // "Predicted": the frame's light, as builds 12 to 14.
-                if HostRenderTest.shared.timing.framePose == .newest, let s = HostRenderLink.shared.newestSample, s.deviceNs != 0,
+                if hostRender.options.framePose == .newest, let s = HostRenderLink.shared.newestSample, s.deviceNs != 0,
                    now - s.hostTime > -0.05, now - s.hostTime < 0.1, [s.orientation.w, s.orientation.x, s.orientation.y, s.orientation.z].allSatisfy({ $0.isFinite }) {
                     // The same orientation the pose stream sends (recentred, as drawPose's in the room). A sample may
                     // have come in after this frame's vsync (now), so a little negative age is allowed.
@@ -381,7 +362,7 @@ final class SpaceController: ObservableObject {
                 }
                 // Build 25: the roll left out of the drawn pose, as it is left out of the poses sent. Build 26, the roll
                 // by the glasses' warp: left out of the drawn pose only (the frame's details carry the drawn pose).
-                if HostRenderTest.shared.timing.noRoll || HostRenderTest.shared.timing.rollByWarp {
+                if hostRender.options.noRoll || hostRender.options.rollByWarp {
                     headWithRoll = head
                     head = PoseTiming.withoutRoll(head)
                 }
@@ -398,10 +379,9 @@ final class SpaceController: ObservableObject {
         }
         // Build 32: frames drawn straight ahead in the middle of the test (frame details down, or the test ending) look
         // like a snap to the wearer; say when per-frame drawing stops and starts, so such a glitch can be told apart.
-        if HostRenderTest.shared.recordsDrawn, wasPerFrame != headIsDrawnPerFrame, switchesSaid(now: now) {
+        if hostRender.recordsDrawn, hostRender.owner == .test, wasPerFrame != headIsDrawnPerFrame, switchesSaid(now: now) {
             AppLog.line("space: host render frames \(headIsDrawnPerFrame ? "drawn per frame" : "drawn straight ahead from here")")
         }
-        keepHostRender(now: now, view: view)
         followDesktopSize()
         view.desktopHalfXDeg = desktop ? desktopHalfDeg.0 : nil
         view.desktopHalfYDeg = desktopPinned ? desktopHalfDeg.1 : nil
@@ -734,17 +714,13 @@ final class SpaceController: ObservableObject {
         changed()
     }
 
-    /// Host render on or off (experimental, the One family).
+    /// "Glasses hold the Space" on or off (HostRenderLive; the One family): it runs whenever its conditions hold, and
+    /// never while the host render test runs.
     func setHostRender(_ on: Bool) {
-        if on, HostRenderTest.shared.running {
-            // The two never run together; the switch stays off until the test has ended.
-            AppLog.line("space: host render stays off while the host render test runs")
-            objectWillChange.send()
-            return
-        }
         tracking.hostRender = on
-        AppLog.line("space: host render \(on ? "on" : "off") in Settings")
+        AppLog.line("space: \"Glasses hold the Space\" \(on ? "on" : "off") in Settings")
         changed()
+        HostRenderLive.shared.update()
     }
 
     /// The Space's field of view for the glasses picked (GlassesChoice.fovYDeg), logged when it changes.

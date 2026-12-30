@@ -40,6 +40,12 @@ final class GlassesControl {
         c.want3D = { PcVrSession.wants3D || SpaceStereo.wanted }
         // Build 29: the factory calibration is read only while the head tracking stream reports (Android 1.6.40).
         c.trackingReporting = { Probe.shared.streamReporting }
+        // Build 34: a settings job held while "Glasses hold the Space" runs ends host render first (HostRenderLive).
+        c.onHeldJob = { what, run in
+            DispatchQueue.main.async { MainActor.assumeIsolated { HostRenderLive.shared.settingsJobWaiting(what, run: run) } }
+        }
+        // Spatial Anchor and Ultrawide read every few seconds while "Glasses hold the Space" is on (setWatch).
+        c.setWatch(watch)
         control = c
         self.one = one
         c.start()
@@ -51,8 +57,6 @@ final class GlassesControl {
             AppLog.line("glasses: Steady mode was on before the link: asking the glasses for it now")
             c.setSteady(true)
         }
-        // Host render is for the One family only: an Aura link never gets scene mode 1.
-        if sceneMode && one { c.setSceneMode(true) }
         // 0.2.1 (Android 1.1.9, issue 31; the first iPhone report): the One's own Anchor mode turns the picture back a
         // second time, so its setup steps show by themselves the first time a One family pair is found.
         if GlassesSetup.showOnPlug(family: glasses.family, seen: UserDefaults.standard.bool(forKey: GlassesSetup.seenKey)),
@@ -75,14 +79,13 @@ final class GlassesControl {
     /// Steady mode in the glasses (Ultrawide and their Spatial Anchor). Nothing is sent without the control link.
     func setSteady(_ on: Bool) { control?.setSteady(on) }
 
-    /// Host render's scene mode (HostRender); kept for a control link that starts later.
-    private var sceneMode = false
-    func setSceneMode(_ on: Bool) {
-        sceneMode = on
-        control?.setSceneMode(on)
-    }
-
     var linked: Bool { control != nil && state.link }
+
+    /// Seconds the control link has been open, while it is (host render waits until it has been open 30 s).
+    var linkOpenS: Double? {
+        guard linked, let at = state.linkOpenedUptime else { return nil }
+        return ProcessInfo.processInfo.systemUptime - at
+    }
 
     /// Build 29: the glasses' factory calibration, once a control link has read it (SettingsControl.readCalibrationIfDue).
     var factoryCalibration: FactoryCalibration? { control?.factoryCalibration }
@@ -90,15 +93,27 @@ final class GlassesControl {
     /// The control link was started for the One family (host render's glasses).
     var isOne: Bool { control != nil && one }
 
-    // MARK: The host render test (HostRenderTest)
+    // MARK: Host render: the test (HostRenderTest) and "Glasses hold the Space" (HostRenderLive)
 
     /// The test is starting (its steps may send) or has ended (a step still queued sends nothing but scene mode 0).
     func beginTest() { control?.beginTest() }
     func endTest() { control?.endTest() }
+    /// "Glasses hold the Space" is starting a run (SettingsControl.beginLive); endTest ends it as it ends the test.
+    /// Its run's number (nil with no control link), for releaseLiveHold.
+    func beginLive() -> Int? { control?.beginLive() }
+    /// A hold of run [run] with no run of the live mode's under way to end it: it ends now (SettingsControl).
+    func releaseLiveHold(run: Int) { control?.releaseLiveHold(run: run) }
+    /// "Glasses hold the Space" on: Spatial Anchor and Ultrawide re-read every few seconds; kept for a later link.
+    private var watch = false
+    func setWatch(_ on: Bool) {
+        guard on != watch else { return }
+        watch = on
+        control?.setWatch(on)
+    }
     /// The test's record is on the glasses' screen (scene mode 1 is refused without it).
     func setTestRecordShown(_ shown: Bool) { control?.setTestRecordShown(shown) }
 
-    /// Runs one step of the host render test on the settings thread and waits up to [timeoutS] for what it did; nil with
+    /// Runs one step of host render (the test's, or the live mode's) on the settings thread and waits up to [timeoutS] for what it did; nil with
     /// no control link or no answer in time (the step may still run later: endTest keeps it from sending).
     func testStep(_ step: SettingsControl.TestStep, timeoutS: Double) async -> SettingsControl.TestAnswer? {
         guard let c = control else { return nil }
@@ -108,6 +123,10 @@ final class GlassesControl {
             DispatchQueue.main.asyncAfter(deadline: .now() + timeoutS) { once.resume(nil) }
         }
     }
+
+    /// Queues one step of host render on the settings thread now, its answer not waited for (in order with the steps
+    /// before and after it).
+    func queueStep(_ step: SettingsControl.TestStep) { control?.hostRenderTest(step) { _ in } }
 
     /// Puts the glasses' settings right again (after PC VR asks for 3D or ends).
     func apply() { control?.apply() }

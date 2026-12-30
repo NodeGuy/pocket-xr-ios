@@ -22,6 +22,7 @@ struct SettingsView: View {
     @EnvironmentObject var model: AppModel
     @ObservedObject var space = SpaceController.shared
     @ObservedObject var hostRenderTest = HostRenderTest.shared
+    @ObservedObject var hostRenderLive = HostRenderLive.shared
     @Environment(\.dismiss) private var dismiss
     @State private var exporting: JSONFile?
     @State private var exportName = ""
@@ -107,10 +108,18 @@ struct SettingsView: View {
                 ToggleRow(symbol: "scope", title: L("Head tracking"),
                           isOn: Binding(get: { space.tracking.headTracking }, set: { space.setHeadTracking($0) }))
                 CardDivider()
+                // Build 34: host render as a mode (HostRenderLive), the recipe the test proved. One line under it says
+                // what it is doing, or why it is off.
                 ToggleRow(symbol: "lock.rotation", title: L("Glasses hold the Space"),
-                          subtitle: L("Experimental, XREAL One and 1S: the glasses steady the windows themselves. 2D while on."),
+                          subtitle: L("XREAL One and 1S, in 3D: the glasses keep the windows still in the room themselves, from the head movement Pocket XR sends them. Turn on Anchor in their menu for 120 Hz."),
                           isOn: Binding(get: { space.tracking.hostRender }, set: { space.setHostRender($0) }))
                     .disabled(hostRenderTest.running)
+                if space.tracking.hostRender, !hostRenderLive.status.isEmpty {
+                    Text(hostRenderLive.status)
+                        .font(.footnote).foregroundStyle(Theme.ink2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.bottom, 4)
+                }
                 CardDivider()
                 // A diagnostic (HostRenderTest): one press tries host render in 3D side by side and logs what the glasses say.
                 RowButton(symbol: "testtube.2",
@@ -154,8 +163,8 @@ struct SettingsView: View {
         }
     }
 
-    /// Developer: the host render test's pose timing (PoseTiming), changed live while it runs. Only the test's pose
-    /// stream uses it; "Glasses hold the Space" always sends the baseline.
+    /// Developer: the host render test's pose timing (PoseTiming), changed live while it runs. Only the test uses it;
+    /// "Glasses hold the Space" always runs the recipe the test proved (PoseTiming.Options.proven).
     private var hostRenderTimingRows: some View {
         let t = hostRenderTest.timing
         func edit(_ change: (inout PoseTiming.Options) -> Void) {

@@ -188,6 +188,24 @@ public enum PoseTiming {
         /// What the pose stream has always sent: each sample as it comes, its own stamp, no prediction, no extra fields.
         public static let baseline = Options()
 
+        /// The recipe the host render test proved (build 33's defaults; docs/HOST-RENDER.md's summary), and what
+        /// "Glasses hold the Space" runs with: frames drawn per frame from the newest pose, their details over the
+        /// network (frame info before each frame, the small record in the left eye's rows only), scene mode 1 never
+        /// sent, the roll by the glasses' warp, the tilt held in a quick turn and levelled gently. The poses' own bytes
+        /// are the baseline's: no lead, no extra fields, each sample as it comes.
+        public static var proven: Options {
+            var o = Options()
+            o.perFrame = true
+            o.frameInfo = true
+            o.smallRecordBothEyes = false
+            o.framePose = .newest
+            o.noSceneMode = true
+            o.holdTilt = true
+            o.rollByWarp = true
+            o.gentleTilt = true
+            return o
+        }
+
         public static let leadRange = 0...40
         public static let leadStep = 5
         /// The rate windows offered, ms (0: the sample's own gyro).

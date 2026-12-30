@@ -218,8 +218,10 @@ public struct SpaceSettings: Codable, Equatable, Sendable {
     public var stillLock = true
     /// The glasses' display delay the pose is predicted across, milliseconds.
     public var displayDelayMs = 8.0
-    /// Host render (experimental, XREAL One family): the glasses hold the Space still themselves, from the pose each
-    /// frame carries and the head poses the app streams to them (HostRender). 2D only while on.
+    /// "Glasses hold the Space" (XREAL One family): host render, the glasses hold the Space still themselves, from the
+    /// pose each frame carries and the head poses the app streams to them (HostRender). Since build 34 the recipe the
+    /// host render test proved, in 3D side by side, run whenever its conditions hold (HostRenderLivePlan). The key is
+    /// the old 2D switch's, so the choice carries over.
     public var hostRender = false
     /// Turning the head slides the row of screens (Smooth Follow and Steady mode).
     public var headScroll = false

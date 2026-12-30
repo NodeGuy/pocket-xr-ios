@@ -1,4 +1,4 @@
-# Host render: where it stands (30 Dec 2026; working on the 1S as of build 30, in the test only)
+# Host render: where it stands (30 Dec 2026; working on the 1S as of build 30; a mode of the app from build 34)
 
 Notes for picking the host render work back up: what works, what we learnt, and the tests still to run. Glasses:
 XREAL 1S (firmware 15.1.03.714, pilot 2.1.0). Phone: iPhone 15 Pro Max, iOS 27.2.1. Mac: Apple-silicon MacBook Pro.
@@ -9,8 +9,8 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
 ## Summary
 
 **Where it stands (build 30):** the whole Space drawn per frame from the head, warped late by the glasses at 120 Hz,
-with no jitter and no tilt: "the windows didn't budge" (by eye, 53 s; the log agrees). All of it lives in the host
-render test (Settings), not yet in the app's normal path.
+with no jitter and no tilt: "the windows didn't budge" (by eye, 53 s; the log agrees). Found in the host render test
+(Settings); since build 34 (not yet run on the glasses) the same recipe is the "Glasses hold the Space" switch, below.
 
 The recipe that works, each part found by a test on the glasses:
 
@@ -25,16 +25,60 @@ The recipe that works, each part found by a test on the glasses:
 5. Head tracking that does not chase the accelerometer: the tilt held on the gyro through a turn, and levelled
    gently after (0.3 a second quiet, 0.02 moving, in place of 1.0), on a gyro offset kept between runs.
 
+**The live mode (build 34, "Glasses hold the Space" in Settings):** the recipe above as a mode of the app, with no time
+limit, replacing the old 2D switch (scene mode 1 and the record painted into each frame, which never held on a 1S; the
+setting's key is kept, so the choice carries over). The test stays, for diagnostics; the two never run together.
+
+- **Shared engine.** `App/Space/HostRenderEngine.swift` holds what the test proved and both use: the record (fixed,
+  then per frame with frame info over the network), starting the poses with the tilt hold and gentle pull (only
+  while they go), LSR again once they arrive, the end in the test's order (fixed record back with frames straight
+  ahead, scene mode 0, record off and poses stopped) and the background task. The live mode runs the test's build 33
+  defaults (`PoseTiming.Options.proven`); the test adds its 3 minutes, the glasses' own log, its options and its
+  diagnostics. `App/Space/HostRenderLive.swift` runs the mode; `Sources/PocketXRCore/HostRenderLivePlan.swift` decides
+  (unit tested).
+- **When it runs.** Whenever all hold: the switch on; One family glasses with their control link and head tracking
+  stream up; their screen at 3840x1080 side by side (not Ultrawide); the Space head tracked in the room (not Smooth
+  Follow, Desktop, Steady or PC VR); the app in front; the test not running; the control link open 30 s (Android's
+  guard, counted down under the switch). It starts by itself when they come to hold, stops cleanly when one goes,
+  and starts again when they are back. The Space stays in 3D: the app asks for 3D side by side as it always does.
+- **What it sends**, all sent by the test too: reads of 3D (10273), Spatial Anchor (10404) and Ultrawide (10277) as a
+  run starts, and of Spatial Anchor and Ultrawide again every 3 s while the switch is on (Ultrawide turned on in the
+  glasses' menu ends a run; Anchor keeps the line under the switch right); LSR (205) and the poses and frame info
+  (11000) on the poses' connection; scene mode 0 (10281, empty) at the end. Never scene mode 1, never Anchor (read only: off, the line under the switch says 60 Hz and to turn Anchor
+  on in the glasses' menu for 120 Hz), never Frame Rate Boost, never the glasses' own log.
+- **Settings changes while it runs.** A settings job (2D or 3D, Steady mode, Ultrawide) reaching the glasses' settings
+  thread is held there, as during the test, but the first one held asks the app to end host render now
+  (`SettingsControl.onHeldJob`): the end's scene mode 0 lets it go on, and host render starts again 3 s after, if the
+  conditions still hold. The hold starts when the run's first step (`TestStep.liveStart`) runs, after every job queued
+  before it.
+- **Anchor while host render isn't running.** With the switch on, the glasses' Anchor holds the picture whenever host
+  render doesn't (the link's first 30 s, a pause, a retry, Smooth Follow, Desktop pinned), so the app's own head turn
+  would move the windows twice: the Space is then drawn head fixed, as in Steady mode, and from straight ahead, as host
+  render's first frames are. Not yet seen on the glasses: whether the windows jump at the hand over, by however far the
+  glasses' own Anchor straight ahead is from the app's recentre (the app can't read the glasses' one).
+- **Starts that fail:** after three in a row (no answer, the poses never arriving, a scene mode 1 seemingly left on)
+  it stops trying: "Host render couldn't start; switch it off and on to try again". A new control link or the
+  screen coming back also starts the count again.
+- **The line under the switch:** "Host render on, 120 Hz" (or at 60 Hz with the Anchor note) means the poses reach the
+  glasses with each frame's details; whether the glasses are in host render isn't seen without their log.
+- **Background:** ends within the background task's time (scene mode 0 out), and starts again in the foreground.
+  **Screen gone:** the poses stop at once. **Poses lost** for 3 s (their connection): the run ends and tries again
+  10 s later, as after a start that didn't come up. **A new control link:** ends, and waits for the new one's 30 s.
+- **Not seen:** whether the glasses leave host render by themselves. Their log stays off outside the test, and in the
+  test they went back in by themselves while the poses flowed, so nothing is sent for it; the log has a line of the
+  poses' numbers once a minute, or every 10 s while poses or frame info fail to go out.
+
 **Still open:**
 
 - The glasses sometimes leave host render by themselves and come back within 40 ms; flashing can follow. Not seen in
   build 30's 53 s; they came late in three-minute runs. Upstream Android met the same on an Aura and gave its version
   up. Leads: who orders the exit (the log filter keeps those lines from build 31), going back in too soon, no
   heartbeat on the poses' connection.
-- None of it is in the app's normal path, and normal mode's head tracking still has the hard pull (the tilt), no
-  levelling on a recentre, and the One's field of view for a 1S (4 % out).
-- Anchor is set by hand. (The test can no longer ask for Frame Rate Boost; it only sets it off if a run of builds
-  27 to 30 left it on.)
+- The live mode (build 34) is not yet run on the glasses. Normal mode's head tracking (the switch off, or host render
+  not running) still has the hard pull (the tilt), no levelling on a recentre, and the One's field of view for a 1S
+  (4 % out); the tilt hold and gentle pull are on only while host render's poses go.
+- Anchor is set by hand, in the live mode too (it is only read). (The test can no longer ask for Frame Rate Boost; it
+  only sets it off if a run of builds 27 to 30 left it on.)
 
 **Earlier findings that still stand:**
 
@@ -549,8 +593,10 @@ frame using head poses the phone streams to them:
 - The glasses' menu is disabled while scene mode 1 is on, and comes back when it ends.
 
 Code: `Sources/PocketXRCore/HostRender.swift` (record and pose messages), `HostRenderLink.swift` (pose stream),
-`HostRenderPoseTiming.swift` (build 11's timing options), `HostRenderTestPlan.swift`, `App/Space/HostRenderTest.swift`
-(the one-button test), `App/Space/HostRenderRecord.swift` (2D "Glasses hold the Space").
+`HostRenderPoseTiming.swift` (build 11's timing options), `HostRenderTestPlan.swift`, `HostRenderLivePlan.swift`,
+`App/Space/HostRenderTest.swift` (the one-button test), `App/Space/HostRenderEngine.swift` (what the test and the live
+mode share), `App/Space/HostRenderLive.swift` ("Glasses hold the Space", build 34; the 2D version of builds 9 to 33,
+`HostRenderRecord.swift`, is gone).
 
 ## What works (builds 9 and 10)
 

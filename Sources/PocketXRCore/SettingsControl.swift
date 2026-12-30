@@ -36,8 +36,11 @@ public final class SettingsControl: @unchecked Sendable {
         /// Android 1.6.29: Steady mode was ended because these glasses restart when Ultrawide is turned on and come back
         /// without it; the app turns its switch off and forgets it. Counts up each time, so each one is seen once.
         public var steadyNotKept = 0
-        /// Control links opened so far: a new number is a new link (the host render test stops on one).
+        /// Control links opened so far: a new number is a new link (host render stops on one).
         public var linksOpened = 0
+        /// When the newest control link opened, host seconds (ProcessInfo.systemUptime); nil before any. Host render
+        /// waits until the link has been open HostRenderTestPlan.minUpS (Android's guard, from the glasses' uptime).
+        public var linkOpenedUptime: Double?
         public init() {}
     }
 
@@ -62,8 +65,22 @@ public final class SettingsControl: @unchecked Sendable {
     static let steadySizeWaitS = 6.0
 
     private enum Job {
-        case apply, restore(() -> Void), steady(Bool), recentre, sceneMode(Bool)
+        /// sceneOff: scene mode 0 for a scene mode 1 that may have been left on (sceneLeftOn): a quit, a crash or a link
+        /// lost while the host render test had sent it.
+        case apply, restore(() -> Void), steady(Bool), recentre, sceneOff
         case test(TestStep, Int, @Sendable (TestAnswer) -> Void)
+
+        /// What a job held during host render is, for the log.
+        var held: String {
+            switch self {
+            case .apply: return "the glasses' settings put right (3D or 2D)"
+            case .steady(let on): return "Steady mode \(on ? "on" : "off")"
+            case .recentre: return "the canvas recentre"
+            case .restore: return "the glasses put back for a quit"
+            case .sceneOff: return "scene mode 0"
+            case .test: return "a host render step"
+            }
+        }
     }
 
     private let glasses: Glasses
@@ -144,7 +161,7 @@ public final class SettingsControl: @unchecked Sendable {
         leaving = true
         jobs.removeAll(where: { (j: Job) -> Bool in
             switch j {
-            case .apply, .steady, .sceneMode: return true
+            case .apply, .steady, .sceneOff: return true
             default: return false
             }
         })
@@ -180,21 +197,8 @@ public final class SettingsControl: @unchecked Sendable {
         jobsLock.unlock()
     }
 
-    /// Host render (HostRender): tells the glasses' system it is on or off (scene mode, 0x2829). Sent again on each new
-    /// link while on. An earlier request still waiting is replaced.
-    public func setSceneMode(_ on: Bool) {
-        jobsLock.lock()
-        sceneWanted = on
-        jobs.removeAll(where: { (j: Job) -> Bool in
-            if case .sceneMode = j { return true }
-            return false
-        })
-        jobs.append(.sceneMode(on))
-        jobsLock.unlock()
-    }
-
-    /// Host render is asked for (jobsLock), and whether scene mode 1 was sent on this link (settings thread).
-    private var sceneWanted = false
+    /// Whether scene mode 1 was sent on this link (settings thread): only the host render test sends it, and only with
+    /// its "90 Hz" option. Build 34: "Glasses hold the Space" no longer sends it (the poses alone start host render).
     private var sceneSent = false
 
     /// Scene mode 1 may have been taken and no 0 answered since, kept across launches: a quit, a crash or a link lost
@@ -226,8 +230,26 @@ public final class SettingsControl: @unchecked Sendable {
     /// The host render test's run (jobsLock), counted up by beginTest: a step queued in an earlier run never sends in a
     /// later one.
     private var testRun = 0
-    /// The host render test is live (jobsLock): other jobs are held (nextJob).
+    /// The host render test is live (jobsLock): other jobs are held (nextJob). Also live host render ("Glasses hold the
+    /// Space", build 34) from its start step (TestStep.liveStart) until its scene mode 0.
     private var testLive = false
+    /// The session is live host render's (jobsLock), not the test's: a job held asks the app to end host render now
+    /// (onHeldJob), so it waits only for scene mode 0, not for as long as host render runs.
+    private var liveSession = false
+    /// The run (testRun) whose hold testLive is (jobsLock): only that run's scene mode 0 step ends it (review, build 34:
+    /// a run begun while an earlier one's step still waited must not let the jobs it held go on before that step).
+    private var holdRun = 0
+    /// onHeldJob was called in this hold (jobsLock).
+    private var heldSaid = false
+    /// Live host render holds a settings job (on the settings thread, with what it is and the run holding it): the app
+    /// ends host render, whose scene mode 0 step lets the job go on. Called once a hold.
+    public var onHeldJob: @Sendable (String, Int) -> Void = { _, _ in }
+    /// Build 34, review: "Glasses hold the Space" is on (jobsLock; setWatch). Spatial Anchor and Ultrawide are read
+    /// again every watchS while it is (on the One family, never during the test), so a change in the glasses' own menu
+    /// is seen: Ultrawide ends host render, and Anchor sets the line under the switch and how the Space is drawn.
+    private var watching = false
+    static let watchS = 3.0
+    private var lastWatchAt = Date.distantPast
     /// The app has the test's record on the glasses' screen now (jobsLock): scene mode 1 needs it.
     private var testRecordShown = false
     /// A 0 with no answer was already counted on this link.
@@ -241,36 +263,12 @@ public final class SettingsControl: @unchecked Sendable {
         return a
     }
 
-    private func sendSceneMode(_ on: Bool) {
+    /// Scene mode 0, if scene mode 1 may have been taken (on this link, or left on: sceneLeftOn), then the glasses' log
+    /// off if it was on. Build 34: the old "Glasses hold the Space" (2D, scene mode 1 with the glasses' log, never held
+    /// on a 1S) is gone, and with it the on half of this; the off stays for a scene mode 1 the test may have left on.
+    private func sendSceneModeOff() {
         // Host render is for the One family only: an Aura is never sent scene mode, on or off.
         guard glasses.family == .one, let l = link, !l.closed else { return }
-        if on {
-            // What the glasses themselves say about the frames' records goes to the log (GlassesNetLog), and their own
-            // picture's size and distance, which were seen to matter (xreal-spatial-desk).
-            let size = l.get(ControlWire.sizeGet)?.value, distance = l.get(ControlWire.distanceGet)?.value
-            plog("host render: the glasses' own picture: size \(size.map { String(format: "%.2f", $0) } ?? "?"), "
-                 + "distance \(distance.map { String(format: "%.1f m", $0) } ?? "?")")
-            if let at = GlassesNetLog.addresses(via: l.via), GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) {
-                let a: ControlWire.Answer? = (try? l.request("net log on") { try ControlWire.netLogFrame($0, on: true) }) ?? nil
-                // Sent: maybe on even with no answer, so it is turned off with host render either way.
-                netLogOn = true
-                if a?.result == 0 {
-                    // As xreal-spatial-desk: their modules connect before scene mode 1, so its first lines are seen.
-                    Thread.sleep(forTimeInterval: 1.5)
-                } else {
-                    plog("host render: the glasses' log: \(a.map { "refused, result \($0.result)" } ?? "no answer")")
-                }
-            } else {
-                plog("host render: the glasses' log not opened (link \(l.via))")
-            }
-            // xreal-spatial-desk's notes: after a drop, sending 1 again is a silent no-op; 0 then 1 brings it back.
-            if sceneSent || Self.sceneLeftOn { _ = sceneRequest(l, false) }
-            Self.sceneLeftOn = true
-            let a = sceneRequest(l, true)
-            sceneSent = a?.result == 0
-            if a != nil { sceneOffUnanswered = 0 }
-            return
-        }
         // Scene mode 0 first, as xreal-spatial-desk, then the glasses' log off.
         defer {
             if netLogOn {
@@ -317,25 +315,78 @@ public final class SettingsControl: @unchecked Sendable {
     }
 
     private func nextJob() -> Job? {
-        jobsLock.lock(); defer { jobsLock.unlock() }
-        guard testLive else { return jobs.isEmpty ? nil : jobs.removeFirst() }
-        // While the host render test is live only its own steps, a quit's restore and scene mode 0 run; the rest (3D or
-        // 2D, Steady mode, Ultrawide) is held, in order, until the test's scene mode 0 has gone out. Scene mode 0 is never
-        // held: it is the safe direction, and "Glasses hold the Space" turned off as the test starts must leave scene mode
-        // 1 before the test asks for 3D (review N1).
-        guard let i = jobs.firstIndex(where: { (j: Job) -> Bool in
+        jobsLock.lock()
+        guard testLive else {
+            let next: Job? = jobs.isEmpty ? nil : jobs.removeFirst()
+            jobsLock.unlock()
+            return next
+        }
+        // While host render is live (the test, or "Glasses hold the Space") only its own steps, a quit's restore and
+        // scene mode 0 run; the rest (3D or 2D, Steady mode, Ultrawide) is held, in order, until host render's scene mode 0
+        // has gone out. Scene mode 0 is never held: it is the safe direction.
+        func allowed(_ j: Job) -> Bool {
             switch j {
-            case .test, .restore, .sceneMode(false): return true
+            case .test, .restore, .sceneOff: return true
             default: return false
             }
-        }) else { return nil }
-        return jobs.remove(at: i)
+        }
+        // Build 34, live host render: the first job held asks the app to end host render now, so the job waits only for
+        // its scene mode 0. The test holds its jobs until it ends by itself (3 minutes at most).
+        var notify: String?
+        let run = holdRun
+        if liveSession, !heldSaid, let held = jobs.first(where: { !allowed($0) }) {
+            heldSaid = true
+            notify = held.held
+        }
+        var next: Job?
+        if let i = jobs.firstIndex(where: allowed) { next = jobs.remove(at: i) }
+        jobsLock.unlock()
+        if let notify {
+            plog("host render: a settings job waits (\(notify)); host render is asked to stop first (scene mode 0), then it runs")
+            onHeldJob(notify, run)
+        }
+        return next
     }
 
     /// The host render test is live (jobsLock): from beginTest until its scene mode 0 step has run.
     private var isTestLive: Bool { jobsLock.lock(); defer { jobsLock.unlock() }; return testLive }
 
     private var isStopped: Bool { jobsLock.lock(); defer { jobsLock.unlock() }; return stopped }
+
+    /// "Glasses hold the Space" is on, or its run holds the other jobs, and not the test: time for watchAnchorAndUltrawide.
+    private var watchDue: Bool {
+        jobsLock.lock()
+        let on = testLive ? liveSession : watching
+        jobsLock.unlock()
+        return on && glasses.family == .one && Date().timeIntervalSince(lastWatchAt) >= Self.watchS
+    }
+
+    /// Build 34, review: Spatial Anchor (10404) and Ultrawide (10277) read again, nothing set (both are read as the test
+    /// starts too); a change is logged and goes to the app.
+    private func watchAnchorAndUltrawide() {
+        // From when the reads end: glasses slow to answer are not read again at once (the jobs go first either way).
+        defer { lastWatchAt = Date() }
+        guard let l = link, !l.closed else { return }
+        let anchor: Int? = l.get(ControlWire.anchorGet)?.flag
+        let wide: Int? = l.get(ControlWire.ultrawideGet)?.flag
+        var changed = false
+        if let anchor, anchor != state.anchor {
+            plog("settings: Spatial Anchor reads \(anchor) now (10404)")
+            state.anchor = anchor
+            changed = true
+        }
+        if let wide, wide != state.ultrawide {
+            plog("settings: Ultrawide reads \(wide) now (10277)")
+            state.ultrawide = wide
+            changed = true
+        }
+        if changed { publish() }
+    }
+
+    /// "Glasses hold the Space" on or off (watching): while on, Spatial Anchor and Ultrawide are read every few seconds.
+    public func setWatch(_ on: Bool) {
+        jobsLock.lock(); watching = on; jobsLock.unlock()
+    }
 
     private func run() {
         while !isStopped {
@@ -359,6 +410,7 @@ public final class SettingsControl: @unchecked Sendable {
                         keep3D()
                     }
                 }
+                if watchDue { watchAnchorAndUltrawide() }
                 Thread.sleep(forTimeInterval: 0.25)
                 continue
             }
@@ -372,7 +424,7 @@ public final class SettingsControl: @unchecked Sendable {
             case .steady(let on):
                 if on { enterSteady(fromUser: true) } else { leaveSteady(quitting: false) }
             case .recentre: recentreNow()
-            case .sceneMode(let on): sendSceneMode(on)
+            case .sceneOff: sendSceneModeOff()
             case .test(let step, let run, let done): done(runTest(step, run: run))
             }
             state.busy = false
@@ -392,6 +444,7 @@ public final class SettingsControl: @unchecked Sendable {
         link = l
         linkOpenedAt = Date()
         state.linksOpened += 1
+        state.linkOpenedUptime = ProcessInfo.processInfo.systemUptime
         sizeUnanswered = false
         sizeSilent = 0
         plog("settings: control link open via \(l.via)")
@@ -411,17 +464,17 @@ public final class SettingsControl: @unchecked Sendable {
         sceneOffCountedOnLink = false
         // A new link: the phone's listener from the old one (maybe another interface) goes; host render opens it again.
         if netLogOn { GlassesNetLog.shared.stop(); netLogOn = false }
-        // Decided and queued under one lock, so a setSceneMode landing between can't be overtaken.
+        // Decided and queued under one lock, so a job landing between can't be overtaken.
         jobsLock.lock()
         let quitting = leaving
         if queueApply && !quitting { jobs.append(.apply) }
-        if !quitting && glasses.family == .one && (sceneWanted || Self.sceneLeftOn) {
+        if !quitting && glasses.family == .one && Self.sceneLeftOn {
             jobs.removeAll(where: { (j: Job) -> Bool in
-                if case .sceneMode = j { return true }
+                if case .sceneOff = j { return true }
                 return false
             })
-            if !sceneWanted { plog("settings: host render's scene mode may have been left on (a quit or a lost link); turning it off") }
-            jobs.append(.sceneMode(sceneWanted))
+            plog("settings: host render's scene mode may have been left on (a quit or a lost link); turning it off")
+            jobs.append(.sceneOff)
         }
         jobsLock.unlock()
         return true
@@ -977,7 +1030,7 @@ public final class SettingsControl: @unchecked Sendable {
 
     private func restoreGlasses() {
         guard let first = link, !first.closed else { return }
-        sendSceneMode(false)
+        sendSceneModeOff()
         var changed = false
         if steadyWanted || steadyHeld {
             leaveSteady(quitting: true)
@@ -1168,6 +1221,12 @@ extension SettingsControl {
         /// counts only while the control link is still number [posesOnLink]: on a later link (a re-plug since) those
         /// poses are long gone and nothing is on.
         case sceneOff(tries: Int, posesOnLink: Int?)
+        /// Build 34, live host render ("Glasses hold the Space"; the app's HostRenderLive) as it starts: reads 3D (10273),
+        /// Spatial Anchor (10404) and Ultrawide (10277), as the test's 3D step reads them, and nothing is set. Only on
+        /// control link number [link], and only after beginLive. Every job queued before it has run by now; from here
+        /// other jobs are held, as during the test, but the first one held asks the app to end host render
+        /// (onHeldJob), so it waits only until the sceneOff step that ends every run.
+        case liveStart(link: Int)
     }
 
     /// What a step did. [ok]: done as asked (for scene mode, answered with result 0).
@@ -1180,9 +1239,12 @@ extension SettingsControl {
         /// Seconds the control link has been open; nil with no link.
         public var linkOpenS: Double?
 
-        /// The re-entry: whether scene mode 1 is taken (or may be) after it. linkAge: whether scene mode 1 may be on
-        /// now (taken, or left on by an earlier run whose closing 0 went unanswered).
+        /// The re-entry: whether scene mode 1 is taken (or may be) after it. linkAge and liveStart: whether scene mode 1
+        /// may be on now (taken, or left on by an earlier run whose closing 0 went unanswered).
         public var sceneHeld: Bool?
+        /// liveStart: Spatial Anchor (10404) and Ultrawide (10277) as read; nil not read.
+        public var anchor: Int?
+        public var ultrawide: Int?
         public init(ok: Bool, result: Int? = nil, stereo: Int? = nil, linkOpenS: Double? = nil) {
             self.ok = ok
             self.result = result
@@ -1201,7 +1263,37 @@ extension SettingsControl {
 
     /// The test is starting: its steps queued from now on may send.
     public func beginTest() {
-        jobsLock.lock(); testRun += 1; testOver = false; testLive = true; testRecordShown = false; jobsLock.unlock()
+        jobsLock.lock()
+        testRun += 1; testOver = false; testLive = true; holdRun = testRun; testRecordShown = false; liveSession = false
+        heldSaid = false
+        jobsLock.unlock()
+    }
+
+    /// Build 34: live host render is starting (a run of its own, as beginTest): its steps queued from now on may send.
+    /// Unlike the test, other jobs are not held yet: the hold begins when its liveStart step runs, after every job
+    /// queued before it, and the first job held then asks the app to stop (onHeldJob). endTest and the sceneOff step
+    /// end it as they end the test. A hold an earlier run left (its scene mode 0 step not yet run) stays until that step
+    /// runs, which is before this run's own steps. The run's number, for releaseLiveHold.
+    @discardableResult
+    public func beginLive() -> Int {
+        jobsLock.lock()
+        testRun += 1; testOver = false; liveSession = true
+        if !testLive { testRecordShown = false; heldSaid = false }
+        let run = testRun
+        jobsLock.unlock()
+        return run
+    }
+
+    /// Build 34, review: a job is held for live host render run [run] with no run of the app's under way to end it (not
+    /// expected): the hold ends now, if it is still that run's. Nothing is sent (live host render never sends scene
+    /// mode 1).
+    public func releaseLiveHold(run: Int) {
+        jobsLock.lock()
+        let held = testLive && liveSession && holdRun == run && testRun == run
+        if held { testLive = false; testRecordShown = false; heldSaid = false }
+        let waiting = jobs.count
+        jobsLock.unlock()
+        if held { plog("host render: a hold with no run under way ended; \(waiting) settings jobs go on now") }
     }
 
     /// Whether the app has the test's record on the glasses' screen now; cleared when the screen goes or changes.
@@ -1220,6 +1312,8 @@ extension SettingsControl {
     private func runTest(_ step: TestStep, run: Int) -> TestAnswer {
         jobsLock.lock()
         let over = testOver || run != testRun, quitting = leaving, recordShown = testRecordShown
+        // Whose step it is, for the log.
+        let name = liveSession ? "host render" : "host render test"
         jobsLock.unlock()
         // Whatever happens to it, the test's scene mode 0 step ends the hold on the other jobs.
         defer { if case .sceneOff = step { endLive(run) } }
@@ -1236,7 +1330,7 @@ extension SettingsControl {
                     plog("host render test: Frame Rate Boost: no control link to set it off on; it may be left on. The next run of the test sets it off")
                 }
             }
-            plog("host render test: \(step): no control link; nothing sent")
+            plog("\(name): \(step): no control link; nothing sent")
             return answer
         }
         answer.linkOpenS = Date().timeIntervalSince(linkOpenedAt)
@@ -1247,16 +1341,16 @@ extension SettingsControl {
         }
         // Host render is for the One family only; a quit's restore already put the glasses back.
         guard glasses.family == .one else {
-            plog("host render test: these glasses are not of the One family; nothing sent")
+            plog("\(name): these glasses are not of the One family; nothing sent")
             return answer
         }
         if quitting {
-            plog("host render test: \(step): the app is putting the glasses back for a quit; nothing more sent")
+            plog("\(name): \(step): the app is putting the glasses back for a quit; nothing more sent")
             return answer
         }
         if case .sceneOff(let tries, let posesOnLink) = step {
             if let on = posesOnLink, on != state.linksOpened {
-                plog("host render test: the poses ran while control link number \(on) was open, this is number \(state.linksOpened); no scene mode 0 for them")
+                plog("\(name): the poses ran while control link number \(on) was open, this is number \(state.linksOpened); no scene mode 0 for them")
             }
             answer.result = testSceneOff(l, tries: tries, byPoses: posesOnLink == state.linksOpened)
             answer.ok = answer.result == 0
@@ -1264,16 +1358,16 @@ extension SettingsControl {
         }
         // A step for one control link never goes out on another (a re-plug opened a new one since).
         switch step {
-        case .netLogOn(let want), .boost(let want), .sceneOn(let want, _), .sceneReenter(let want, _):
+        case .netLogOn(let want), .boost(let want), .sceneOn(let want, _), .sceneReenter(let want, _), .liveStart(let want):
             if want != state.linksOpened {
-                plog("host render test: \(step): the control link is number \(state.linksOpened), not \(want); not sent")
+                plog("\(name): \(step): the control link is number \(state.linksOpened), not \(want); not sent")
                 return answer
             }
         default:
             break
         }
         if over {
-            plog("host render test: \(step): the test has ended; not sent")
+            plog("\(name): \(step): \(name == "host render" ? "the run has ended" : "the test has ended"); not sent")
             return answer
         }
         switch step {
@@ -1455,6 +1549,21 @@ extension SettingsControl {
             sceneSent = a == nil || a?.result == 0
             answer.result = a?.result
             answer.ok = a?.result == 0
+        case .liveStart:
+            // Read only, as the test's 3D step reads them (read: 3D, Spatial Anchor, Ultrawide).
+            let st = read()
+            answer.stereo = st.stereo
+            answer.anchor = st.anchor
+            answer.ultrawide = st.ultrawide
+            answer.sceneHeld = sceneSent || Self.sceneLeftOn
+            answer.linkOpenS = Date().timeIntervalSince(linkOpenedAt)
+            jobsLock.lock()
+            // Only for the run still current and not ended (a stop while this waited in the queue): else no hold.
+            let current = liveSession && run == testRun && !testOver && !leaving
+            if current { testLive = true; holdRun = run; heldSaid = false }
+            jobsLock.unlock()
+            answer.ok = current && !l.closed
+            if !current { plog("host render: the start was called off while waiting; nothing held") }
         case .linkAge, .sceneOff:
             break
         }
@@ -1467,14 +1576,21 @@ extension SettingsControl {
         return testRecordShown && !testOver && run == testRun && !leaving
     }
 
-    /// The test's scene mode 0 has run: the jobs held for it go on (only for the run still current).
+    /// The test's (or live host render's) scene mode 0 has run: the jobs held for it go on (only for the run still
+    /// current).
     private func endLive(_ run: Int) {
         jobsLock.lock()
-        let held = testLive && run == testRun
-        if held { testLive = false; testRecordShown = false }
+        let held = testLive && run == holdRun
+        let live = liveSession
+        if held { testLive = false; testRecordShown = false; heldSaid = false }
         let waiting = jobs.count
         jobsLock.unlock()
-        if held { plog("host render test: over; \(waiting) settings jobs held during it go on now") }
+        guard held else { return }
+        if live {
+            if waiting > 0 { plog("host render: off; \(waiting) settings jobs held go on now") }
+        } else {
+            plog("host render test: over; \(waiting) settings jobs held during it go on now")
+        }
     }
 
     /// Build 27: Frame Rate Boost off again (10353, an empty request) and read back, if an earlier run left it on: after the
@@ -1531,12 +1647,15 @@ extension SettingsControl {
                 GlassesNetLog.shared.stop()
             }
         }
+        jobsLock.lock()
+        let name = liveSession ? "host render" : "host render test"
+        jobsLock.unlock()
         guard sceneSent || Self.sceneLeftOn || byPoses else {
-            plog("host render test: scene mode 1 was never taken; no scene mode 0 needed")
+            plog("\(name): scene mode 1 was never taken; no scene mode 0 needed")
             return nil
         }
         if !sceneSent && !Self.sceneLeftOn {
-            plog("host render test: scene mode 1 was never sent, but the poses alone start host render; scene mode 0 all the same")
+            plog("\(name): scene mode 1 was never sent, but the poses alone start host render; scene mode 0 all the same")
         }
         // After a Frame Rate Boost off just before, the usual gap: a set sent sooner was refused before.
         if boostOffSent { paceSet() }
@@ -1549,7 +1668,7 @@ extension SettingsControl {
                 Self.sceneLeftOn = false
                 break
             }
-            plog("host render test: scene mode 0 not answered (try \(attempt) of \(max(1, tries)))")
+            plog("\(name): scene mode 0 not answered (try \(attempt) of \(max(1, tries)))")
         }
         // Unanswered: sceneLeftOn stays set, so the next link turns it off (openLink).
         sceneSent = false

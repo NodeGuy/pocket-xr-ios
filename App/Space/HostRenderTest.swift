@@ -6,7 +6,8 @@ import UIKit
 /// One family glasses take host render from 3D side by side, 3840x1080 at 60 Hz.
 ///
 ///   1. Refused, with nothing sent, unless the glasses are a screen, the control link is open, the glasses picked are
-///      the One family and their head tracking stream is up. The "Glasses hold the Space" switch is turned off first.
+///      the One family and their head tracking stream is up. "Glasses hold the Space" (HostRenderLive), if it runs, ends
+///      first (its scene mode 0 out, its record and poses off), and starts again by itself once the test is over.
 ///   2. 3D side by side (10274 = 1), and the glasses' screen waited for as 3840x1080, up to 10 s.
 ///   3. The glasses' own log: the phone listens, then 10280 = 1.
 ///   4. Android's guard: no scene mode 1 until the glasses have been up 30 s. iOS can't read their uptime, so the control
@@ -27,6 +28,10 @@ import UIKit
 /// With Frames "Drawn per frame" each frame is instead drawn from the head, and its details go over the network
 /// (build 22, network only): frame info (the pose, its time on the glasses' clock, the frame number) before the frame,
 /// and a small record with the frame's number and time in the left eye's top rows.
+///
+/// Build 34: the record, the frames' details, the poses and the end live in HostRenderEngine, shared with "Glasses hold
+/// the Space", which runs the test's defaults (PoseTiming.Options.proven); this adds the time limit, the glasses' own log,
+/// the options and the diagnostics.
 @MainActor
 final class HostRenderTest: ObservableObject {
     static let shared = HostRenderTest()
@@ -38,9 +43,11 @@ final class HostRenderTest: ObservableObject {
     /// many times they left it, and a warning when their log isn't open (empty when nothing is known yet).
     @Published private(set) var glassesLine = ""
 
-    /// The record is on the glasses' picture: the Space is drawn with the record's field of view, from straight ahead (the
-    /// fixed record) or, with Frames "Drawn per frame", from the head with each frame's details over the network.
-    private(set) var recordsDrawn = false
+    private var engine: HostRenderEngine { HostRenderEngine.shared }
+    /// The test has the engine (HostRenderEngine) and its record is drawn.
+    private var recordsDrawn: Bool { engine.owner == .test && engine.recordsDrawn }
+    /// The test's pose stream is running (its timing applied).
+    private var streaming: Bool { engine.owner == .test && engine.streaming }
 
     /// The pose timing controls (PoseTiming): set before or during the test, applied to its pose stream live, and the
     /// stream put back to the baseline when it ends. Kept for the next test in this run of the app only.
@@ -48,15 +55,8 @@ final class HostRenderTest: ObservableObject {
 
     /// What the test starts with: frames drawn per frame, their details over the network, scene mode 1 not sent, the
     /// tilt held in a turn and the roll by the glasses' warp (build 26). Left out of the poses too (build 25), the
-    /// glasses took the roll in steps.
-    private static var defaults: PoseTiming.Options {
-        var o = networkOnly(.baseline, perFrame: true)
-        o.noSceneMode = true
-        o.holdTilt = true
-        o.rollByWarp = true
-        o.gentleTilt = true
-        return o
-    }
+    /// glasses took the roll in steps. Build 34: the recipe these proved, which "Glasses hold the Space" runs.
+    private static var defaults: PoseTiming.Options { networkOnly(.proven, perFrame: true) }
 
     /// Network only (build 22): frame details always go over the network (frame info before each frame, the small
     /// record in the left eye's rows). A full record that changes per frame drops the glasses out of host render.
@@ -90,34 +90,11 @@ final class HostRenderTest: ObservableObject {
         guard o != timing else { return }
         timing = o
         AppLog.line("host render test: pose timing now \(o)\(running && streaming ? "" : " (applies when the test streams its poses)")")
-        if running && streaming {
-            HostRenderLink.shared.setOptions(o)
-            Probe.shared.setTiltHold(rateDegS: o.holdTilt ? PoseTiming.tiltHoldDegS : 0)
-            Probe.shared.setGentlePull(o.gentleTilt)
-            setFactoryGyro(o.factoryGyro)
-        }
+        // The engine draws with them while the test has it, and applies them to the poses once they stream.
+        if engine.owner == .test { engine.setOptions(o) }
+        if running && streaming { setFactoryGyro(o.factoryGyro) }
     }
 
-    /// The Space is to be drawn per frame (PoseTiming.Options.perFrame) while the records are up: SpaceController then
-    /// draws from the head and placeRecords sends each frame's details.
-    /// Only while frame details are going out ([infoUp]) and not while the test ends: any other frame takes the fixed
-    /// record (no turn), so it must be drawn straight ahead. The one frame whose send fails is already drawn turned.
-    var drawsPerFrame: Bool { recordsDrawn && timing.perFrame && phase != .ending && infoUp }
-    /// The last frame's details went out over the network. False before the pose connection is up and through an
-    /// outage: frames are then drawn straight ahead with the fixed record, and each still tries its frame info.
-    private var infoUp = false
-    /// Times this run frame details stopped going out (the log names the first five).
-    private var infoOutages = 0
-    /// The frames' number, counting up from 1 each run.
-    private var frameNumber: UInt64 = 0
-    /// What the layers show now: the fixed record, or the small record with frame info sent.
-    private enum Shown { case fixed, network }
-    private var shown = Shown.fixed
-    private var fixedImage: CGImage?
-    private var fixedBytes = 0
-    private var fixedRecord = [UInt8]()
-    private var blankImage: CGImage?
-    private var infoFailSaid = false
     /// The head's turn rate at each frame in the last 0.5 s (host seconds, degrees a second), for the drop log.
     private var recentSpeeds = [(Double, Double)]()
     /// Build 24: our streamed pose's roll across each quick turn (the scene was seen to tilt on one and stay tilted).
@@ -129,11 +106,8 @@ final class HostRenderTest: ObservableObject {
     private var pullAtStart: (followed: Int, gentle: Int, fusion: ObjectIdentifier)?
     /// Build 28: the tilt holds measured before the run's poses began (Probe.tiltReleases).
     private var tiltReleasesAtStart: (all: Int, fusion: ObjectIdentifier)?
-    private var networkSaid = false
     /// The 90 Hz re-entry is under way: its own scene 1 to 0 is not the glasses leaving host render.
     private var reentering = false
-    /// The glasses' clock minus the host's, taken at the run's first frame info.
-    private var clockOffset: Int64?
     /// The record last put in the picture, for the log when the glasses leave host render: its frame number, length,
     /// pose time, and when (host seconds).
     private var lastRecord: (frame: UInt64, bytes: Int, poseNs: UInt64, at: Double)?
@@ -150,17 +124,16 @@ final class HostRenderTest: ObservableObject {
     private var liveHeld = false
     private var logOpen = true
 
-    /// The test's pose stream is running (its timing applied).
-    private var streaming = false
     /// When the pose timing statistics were last taken (host seconds).
     private var timingAt = 0.0
 
     private enum Phase { case idle, asking3D, holding, ending }
     private var phase = Phase.idle
     private var stopWhy: String?
-    private var layers = [CALayer]()
-    private var layerWindow: UIWindow?
-    private var links = 0
+    private var links: Int {
+        get { engine.links }
+        set { engine.links = newValue }
+    }
     private var seen = HostRenderTestPlan.Seen()
     private var sceneAsked = false
     /// This run's PoseTiming.Options.noSceneMode, read once at the start: scene mode 1 is not sent.
@@ -174,7 +147,6 @@ final class HostRenderTest: ObservableObject {
     /// display's re-plug after the 3D switch can close it a moment later.
     private static let linkSettleS = 3.0
     private var observers = [NSObjectProtocol]()
-    private var background = UIBackgroundTaskIdentifier.invalid
 
     private init() {}
 
@@ -242,12 +214,6 @@ final class HostRenderTest: ObservableObject {
                     + "read only) and 10352 (Frame Rate Boost, read only)\(boostSends); "
                     + "LSR (205 in device message 11000) and the head's poses (11000) on the poses' connection. Other settings "
                     + "changes are held until scene mode 0 has gone out")
-        if SpaceController.shared.tracking.hostRender {
-            AppLog.line("host render test: \"Glasses hold the Space\" turned off first, so the two never run together: if it was "
-                        + "running, its pose stream stops and scene mode 0 and the glasses' log off are queued now, before the "
-                        + "test's steps and before other settings are held")
-        }
-        SpaceController.shared.hostRenderOffForTest()
         observers.append(NotificationCenter.default.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil,
                                                                 queue: .main) { _ in
             MainActor.assumeIsolated { HostRenderTest.shared.wentToBackground() }
@@ -256,11 +222,25 @@ final class HostRenderTest: ObservableObject {
                                                                 queue: .main) { _ in
             MainActor.assumeIsolated { HostRenderTest.shared.screenModeChanged() }
         })
-        GlassesNetLog.shared.watch { line in
-            DispatchQueue.main.async { MainActor.assumeIsolated { HostRenderTest.shared.took(line) } }
-        }
-        GlassesControl.shared.beginTest()
         Task { @MainActor in
+            // The two never run together: "Glasses hold the Space" ends first if it runs (its scene mode 0 out, its record
+            // and poses off) and stays off while running is true (HostRenderLivePlan.Block.testRunning).
+            if HostRenderLive.shared.busy { self.status = L("Ending \"Glasses hold the Space\" first…") }
+            await HostRenderLive.shared.stopForTest()
+            if self.engine.claim(.test, options: self.timing) {
+                self.engine.onFrame = { [unowned self] s, now in self.watchFrame(s, now: now) }
+                self.engine.onRecord = { [unowned self] r in
+                    self.noteRecord(r.bytes.count, poseNs: r.poseNs, frame: r.frame, bytes: r.bytes, image: r.image, q: nil, mode: r.mode)
+                }
+            } else {
+                // Not expected: the live mode gave the engine back above.
+                self.stopWhy = self.stopWhy ?? "host render's engine is busy"
+                AppLog.line("host render test: stopping: \(self.stopWhy ?? "")")
+            }
+            GlassesNetLog.shared.watch { line in
+                DispatchQueue.main.async { MainActor.assumeIsolated { HostRenderTest.shared.took(line) } }
+            }
+            GlassesControl.shared.beginTest()
             await self.phases()
             await self.finish()
         }
@@ -269,7 +249,7 @@ final class HostRenderTest: ObservableObject {
     /// The glasses' screen went away (sceneDidDisconnect): the record is gone, so scene mode 1 may no longer go out.
     func screenGone() {
         guard running else { return }
-        GlassesControl.shared.setTestRecordShown(false)
+        if engine.owner == .test { GlassesControl.shared.setTestRecordShown(false) }
         // Also once scene mode 1 may have gone out before the record ("Scene mode before the poses").
         if recordsDrawn || sceneAsked { stop("the glasses' screen went away") }
     }
@@ -278,7 +258,7 @@ final class HostRenderTest: ObservableObject {
         guard running, recordsDrawn || sceneAsked else { return }
         let size = GlassesSceneDelegate.screen?.currentMode?.size ?? .zero
         if !HostRenderTestPlan.isSideBySide(width: Int(size.width), height: Int(size.height)) {
-            GlassesControl.shared.setTestRecordShown(false)
+            if engine.owner == .test { GlassesControl.shared.setTestRecordShown(false) }
             stop("the glasses' screen changed to \(Int(size.width))x\(Int(size.height))")
         }
     }
@@ -349,24 +329,15 @@ final class HostRenderTest: ObservableObject {
     private func wentToBackground() {
         guard running else { return }
         // Time to send scene mode 0 before iOS suspends the app.
-        if background == .invalid {
-            background = UIApplication.shared.beginBackgroundTask(withName: "host render test") { [weak self] in
-                MainActor.assumeIsolated { self?.endBackground() }
-            }
-        }
+        engine.beginBackground("host render test")
         stop("Pocket XR went to the background")
-    }
-
-    private func endBackground() {
-        if background != .invalid {
-            UIApplication.shared.endBackgroundTask(background)
-            background = .invalid
-        }
     }
 
     // MARK: The steps
 
     private func phases() async {
+        // Stopped already (pressed again while "Glasses hold the Space" was ending, or the engine busy): nothing sent.
+        guard stopWhy == nil else { return }
         // 2. 3D side by side, then the screen as 3840x1080.
         status = L("Asking the glasses for 3D side by side…")
         let st = await GlassesControl.shared.testStep(.stereo, timeoutS: 30)
@@ -459,9 +430,6 @@ final class HostRenderTest: ObservableObject {
             stopWhy = stopWhy ?? "the record could not be drawn"
             return
         }
-        HostRenderLink.shared.setOptions(timing)
-        Probe.shared.setTiltHold(rateDegS: timing.holdTilt ? PoseTiming.tiltHoldDegS : 0)
-        Probe.shared.setGentlePull(timing.gentleTilt)
         pullAtStart = Probe.shared.pullSteps()
         setFactoryGyro(timing.factoryGyro)
         let biasAtStart = Probe.shared.biasState()
@@ -470,19 +438,15 @@ final class HostRenderTest: ObservableObject {
         tiltHoldAtStart = Probe.shared.tiltHold()
         let measured = Probe.shared.tiltReleases()
         tiltReleasesAtStart = (measured.all, measured.fusion)
-        streaming = true
-        HostRenderLink.shared.start()
-        _ = HostRenderLink.shared.takeStats()
-        _ = HostRenderLink.shared.takeTiming()
-        _ = HostRenderLink.shared.takeFrameInfoStats()
+        // The poses with the timing in force, and the tilt held in a turn and levelled gently as it asks (the engine).
+        engine.setOptions(timing)
+        engine.startPoses()
         timingAt = ProcessInfo.processInfo.systemUptime
         AppLog.line("host render test: pose timing \(timing)")
-        guard await watch(HostRenderTestPlan.recordsBeforeSceneS, { _ in L("Drawing the record…") }) else { return }
-        if !HostRenderLink.shared.fed {
-            // The connection may still be dialling: a little longer.
-            guard await watch(3, { _ in L("Drawing the record…") }) else { return }
-        }
-        guard HostRenderLink.shared.fed else {
+        // The connection may still be dialling: a little longer if they haven't arrived (the engine's wait).
+        let fed = await engine.waitForPoses { [unowned self] s in await self.watch(s, { _ in L("Drawing the record…") }) }
+        guard let fed else { return }
+        guard fed else {
             stopWhy = "the head's poses are not reaching the glasses, so the record's named tracker would have none"
             return
         }
@@ -490,7 +454,7 @@ final class HostRenderTest: ObservableObject {
             guard await sceneOne(beforeRecord: false) else { return }
         }
         guard healthy() else { return }
-        let lsr = HostRenderLink.shared.sendLateWarp()
+        let lsr = engine.sendLateWarpAgain()
         AppLog.line("host render test: glasses mode LSR (205) \(lsr ? "sent again" : "not sent (the poses' connection is not up)") on the poses' connection")
         // From when the record went up (or scene mode 1 before it): the glasses enter host render as soon as the poses
         // reach them, and log the display rate then.
@@ -641,34 +605,14 @@ final class HostRenderTest: ObservableObject {
     /// open. [baseline]: the control link now is the one to keep.
     private func healthy() -> Bool {
         if stopWhy != nil { return false }
-        let state = GlassesControl.shared.state
         let space = SpaceController.shared
         // These would change the glasses' mode under scene mode 1; their settings jobs are held until it is off.
         if space.steady { stopWhy = "Steady mode was turned on (its change waits until scene mode 0 has gone out)"; return false }
         if space.desktop { stopWhy = "Desktop mode was turned on (its change waits until scene mode 0 has gone out)"; return false }
         if PcVrSession.shared.active { stopWhy = "PC VR started (its change waits until scene mode 0 has gone out)"; return false }
-        guard let screen = GlassesSceneDelegate.screen, let window = GlassesSceneDelegate.glassesWindow else {
-            GlassesControl.shared.setTestRecordShown(false)
-            stopWhy = "the glasses' screen went away"
-            return false
-        }
-        let size = screen.currentMode?.size ?? .zero
-        if !HostRenderTestPlan.isSideBySide(width: Int(size.width), height: Int(size.height)) {
-            GlassesControl.shared.setTestRecordShown(false)
-            stopWhy = "the glasses' screen changed to \(Int(size.width))x\(Int(size.height))"
-            return false
-        }
-        if let w = layerWindow, w !== window {
-            GlassesControl.shared.setTestRecordShown(false)
-            stopWhy = "the glasses' window was made again (the screen re-plugged)"
-            return false
-        }
-        if !GlassesControl.shared.linked {
-            stopWhy = "the control link closed"
-            return false
-        }
-        if state.linksOpened != links {
-            stopWhy = "a new control link opened (the old one closed)"
+        // The screen, its window and the control link (the engine's checks, shared with "Glasses hold the Space").
+        if let why = engine.problem() {
+            stopWhy = why
             return false
         }
         return true
@@ -676,60 +620,10 @@ final class HostRenderTest: ObservableObject {
 
     // MARK: The record
 
-    /// The fixed record, a copy at x = 0 of each eye's half over the top two rows of the glasses' window, pixel for pixel:
-    /// one image pixel per screen pixel across, nearest filtering, opaque, black and white only, on the window's own
-    /// layer (none of the Space's transforms), over everything.
+    /// The fixed record on the glasses' picture (HostRenderEngine.drawRecords), and the test's diagnostics started afresh.
     private func drawRecords() -> Bool {
-        guard let screen = GlassesSceneDelegate.screen, let window = GlassesSceneDelegate.glassesWindow, let mode = screen.currentMode else { return false }
+        guard engine.drawRecords() else { return false }
         let record = HostRenderTestPlan.record()
-        let t = HostRenderTestPlan.tangents(eyeWidth: HostRenderTestPlan.pictureWidth / 2, eyeHeight: HostRenderTestPlan.pictureHeight)
-        guard let row = HostRenderTestPlan.eyeRow(record), let image = Self.image(row, width: HostRenderTestPlan.pictureWidth / 2) else {
-            AppLog.line("host render test: the \(record.count) byte record doesn't fit a \(HostRenderTestPlan.pictureWidth / 2) pixel row")
-            return false
-        }
-        // Points to pixels: the screen's mode against the window's width.
-        let pxPerPt = mode.size.width / max(window.bounds.width, 1)
-        let rects = HostRenderTestPlan.rects()
-        let used = HostRenderTestPlan.usedPixels(record)
-        let first = HostRenderTestPlan.hex(record)
-        AppLog.line("host render test: the record: \(record.count) bytes (\(used) pixels of each copy, black after), buffer mode 1, "
-                    + "eyes 0 and 1, GUID named (3DoF), no turn, tangents ±\(t.x) x ±\(t.y), plane 100 km, frame 1; first bytes \(first)")
-        let places = rects.map { $0.description }.joined(separator: " and ")
-        let whole = pxPerPt == pxPerPt.rounded() ? "" : "; not a whole number of pixels a point, so the record may not be pixel exact"
-        AppLog.line("host render test: copies at \(places) (pixels), \(pxPerPt) pixels a point, "
-                    + "window \(Int(window.bounds.width))x\(Int(window.bounds.height)) pt\(whole)")
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for r in rects {
-            let l = CALayer()
-            l.contents = image
-            l.contentsScale = pxPerPt
-            l.contentsGravity = .resize
-            l.magnificationFilter = .nearest
-            l.minificationFilter = .nearest
-            l.isOpaque = true
-            l.allowsEdgeAntialiasing = false
-            l.edgeAntialiasingMask = []
-            l.anchorPoint = .zero
-            l.zPosition = 200_000
-            l.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull(), "hidden": NSNull()]
-            l.frame = CGRect(x: CGFloat(r.x) / pxPerPt, y: CGFloat(r.y) / pxPerPt,
-                             width: CGFloat(r.width) / pxPerPt, height: CGFloat(r.height) / pxPerPt)
-            window.layer.addSublayer(l)
-            layers.append(l)
-        }
-        CATransaction.commit()
-        layerWindow = window
-        fixedImage = image
-        fixedBytes = record.count
-        fixedRecord = record
-        shown = .fixed
-        frameNumber = 0
-        infoFailSaid = false
-        infoUp = false
-        infoOutages = 0
-        networkSaid = false
-        clockOffset = nil
         lastRecord = (HostRenderTestPlan.frame, record.count, 0, ProcessInfo.processInfo.systemUptime)
         recentSpeeds = []
         turnWatch = TurnWatch()
@@ -738,108 +632,33 @@ final class HostRenderTest: ObservableObject {
         checkedRecords = 0
         badRecords = 0
         recentRecords = []
-        recordsDrawn = true
         updateGlassesLine()
-        GlassesControl.shared.setTestRecordShown(true)
         return true
     }
 
-    /// Each frame, inside the Space's drawing transaction: [head] the pose the frame was just drawn from (nil: drawn
-    /// straight ahead, or flat: no turn) and [target] the host time it was predicted for. The frame's details go over
-    /// the network; the fixed record is put back when they can't.
-    func placeRecords(head: Quat?, target: Double) {
-        guard recordsDrawn, layers.count == 2 else { return }
-        let now = ProcessInfo.processInfo.systemUptime
-        if let s = HostRenderLink.shared.newestSample {
-            let degS = (s.rate * s.rate).sum().squareRoot() * 180 / .pi
-            recentSpeeds.append((now, degS))
-            recentSpeeds.removeAll { now - $0.0 > 0.5 }
-            // The head against the level room (as the wallpaper is drawn), from a sample that isn't stale.
-            if streaming, phase != .ending, now - s.hostTime < 0.5 {
-                if s.recentres != turnRecentres {
-                    turnRecentres = s.recentres
-                    turnWatch.headingMoved()
-                }
-                let tilt = Probe.shared.recentreTilt()
-                let level = (tilt * s.orientation).normalized
-                if let line = turnWatch.add(level, degS: degS, t: now) {
-                    // Build 25: the roll in the windows' own frame as well (it is what tilts them against the display,
-                    // and what "roll left out" takes out), and how far up straight ahead was set: a level head reads
-                    // a roll in that frame that grows with its heading when it was set looking up or down.
-                    let ahead = tilt.rotate(SIMD3(0, 0, -1))
-                    let setUp = asin(max(-1, min(1, ahead.y))) * 180 / .pi
-                    let inFrame = TurnWatch.rollDeg(s.orientation)
-                    AppLog.line("host render test: \(line)" + String(format: "; in the windows' frame the roll now reads %.1f deg (straight ahead was set %.1f deg up)", inFrame, setUp))
-                }
-            }
+    /// Each frame while the record is drawn (HostRenderEngine.onFrame), with the newest head sample [s] at host time
+    /// [now]: the head's turn rate kept for the drop log, and our streamed pose's roll watched across quick turns.
+    private func watchFrame(_ s: HeadSample, now: Double) {
+        let degS = (s.rate * s.rate).sum().squareRoot() * 180 / .pi
+        recentSpeeds.append((now, degS))
+        recentSpeeds.removeAll { now - $0.0 > 0.5 }
+        // The head against the level room (as the wallpaper is drawn), from a sample that isn't stale.
+        guard streaming, !engine.ending, phase != .ending, now - s.hostTime < 0.5 else { return }
+        if s.recentres != turnRecentres {
+            turnRecentres = s.recentres
+            turnWatch.headingMoved()
         }
-        // Network only (build 22): frame info before each frame and the small record in the left eye's rows. A frame
-        // whose frame info can't go out (before the pose stream is up, the test ending, a send that failed) gets the
-        // fixed record, no turn; never a full record that changes per frame.
-        if phase != .ending, sendFrameDetails(head: head, target: target) {
-            infoUp = true
-            return
+        let tilt = Probe.shared.recentreTilt()
+        let level = (tilt * s.orientation).normalized
+        if let line = turnWatch.add(level, degS: degS, t: now) {
+            // Build 25: the roll in the windows' own frame as well (it is what tilts them against the display,
+            // and what "roll left out" takes out), and how far up straight ahead was set: a level head reads
+            // a roll in that frame that grows with its heading when it was set looking up or down.
+            let ahead = tilt.rotate(SIMD3(0, 0, -1))
+            let setUp = asin(max(-1, min(1, ahead.y))) * 180 / .pi
+            let inFrame = TurnWatch.rollDeg(s.orientation)
+            AppLog.line("host render test: \(line)" + String(format: "; in the windows' frame the roll now reads %.1f deg (straight ahead was set %.1f deg up)", inFrame, setUp))
         }
-        infoUp = false
-        guard shown == .network else { return }
-        if phase == .ending {
-            showFixed("the test ending: the fixed record back, frames straight ahead")
-        } else {
-            infoOutages += 1
-            showFixed(infoOutages <= 5 ? "frame details not sent (time \(infoOutages) this run): the fixed record and frames straight "
-                + "ahead until they go again" : nil)
-        }
-    }
-
-    /// Frame details over the network (PoseTiming.Options.frameInfo): frame info sent first, then this frame's small
-    /// record (its number) drawn at the top left of the left eye and the right eye's rows black. False when frame info
-    /// couldn't be sent (or the small record not drawn): the caller then shows the fixed record for this frame, so no
-    /// frame names details the glasses never got.
-    private func sendFrameDetails(head: Quat?, target: Double) -> Bool {
-        // Not before the pose stream (and its connection) is up: those first frames take the fixed record.
-        // Nor from a stale head sample (the sensor stream stalled): turned and straight-ahead frames then fail alike,
-        // so they don't alternate (a turned frame's time can't be mapped from a sample 1 s old, a straight one's could).
-        guard streaming, let s = HostRenderLink.shared.newestSample, s.deviceNs != 0,
-              ProcessInfo.processInfo.systemUptime - s.hostTime < 0.5 else { return false }
-        let q = head ?? .identity
-        // Drawn per frame: the time the pose was predicted for; straight ahead (no turn): the newest sensor time.
-        let poseNs = head == nil ? s.deviceNs : HostRenderTestPlan.deviceNs(atHost: target, sampleHost: s.hostTime, sampleDeviceNs: s.deviceNs)
-        guard poseNs != 0 else { return false }
-        let hostPoseS = head == nil ? s.hostTime : target
-        // Never frame 1 over the network: the fixed full record the glasses read until now is frame 1.
-        if frameNumber < 1 { frameNumber = 1 }
-        let frame = nextFrame()
-        let simple = HostRender.simpleRecord(frame: frame, timeNs: poseNs)
-        let width = HostRenderTestPlan.pictureWidth / 2
-        guard let row = HostRenderTestPlan.eyeRow(simple), let image = Self.image(row, width: width),
-              let black = blankImage ?? Self.image(Self.blackRow(width), width: width) else { return false }
-        blankImage = black
-        let t = HostRenderTestPlan.tangents(eyeWidth: width, eyeHeight: HostRenderTestPlan.pictureHeight)
-        // The clock offset once per run (RealWarp's is constant through a session).
-        let offset = clockOffset ?? (Int64(bitPattern: s.deviceNs) &- Int64(s.hostTime * 1e9))
-        clockOffset = offset
-        let info = HostRender.frameInfo(q, tanX: t.x, tanY: t.y, frame: frame, poseNs: poseNs,
-                                        poseHostNs: UInt64(max(0, hostPoseS * 1e9)), dataNs: s.deviceNs, clockOffsetNs: offset)
-        guard HostRenderLink.shared.sendFrameInfo(info) else {
-            if !infoFailSaid {
-                infoFailSaid = true
-                AppLog.line("host render test: frame info for frame \(frame) not sent; that frame gets the fixed record, no turn, though it may be drawn turned (said once)")
-            }
-            return false
-        }
-        layers[0].contents = image
-        layers[1].contents = black
-        noteRecord(simple.count, poseNs: poseNs, frame: frame, bytes: simple, image: image, q: nil,
-                   mode: "small, the pose in frame info")
-        if shown != .network, !networkSaid {
-            networkSaid = true
-            AppLog.line("host render test: frame details over the network: frame info (\(info.count) bytes) before each frame, "
-                        + "a \(simple.count) byte record in the picture (\(HostRenderTestPlan.usedPixels(simple)) pixels of "
-                        + "the left eye's top rows); frame \(frame), \(head == nil ? "drawn straight ahead" : "drawn per frame"), pose time \(poseNs) ns, "
-                        + "clock offset \(offset) ns")
-        }
-        shown = .network
-        return true
     }
 
     private func noteRecord(_ count: Int, poseNs: UInt64, frame: UInt64, bytes: [UInt8]? = nil, image: CGImage? = nil,
@@ -902,51 +721,6 @@ final class HostRenderTest: ObservableObject {
         return 2 * acos(min(1, dot)) * 180 / .pi
     }
 
-    /// The next frame number, counting up from 1 each run (0 skipped).
-    private func nextFrame() -> UInt64 {
-        frameNumber &+= 1
-        if frameNumber == 0 { frameNumber = 1 }
-        return frameNumber
-    }
-
-    /// The fixed record back on both layers, if anything else is shown; [why] logged if given.
-    private func showFixed(_ why: String?) {
-        guard shown != .fixed, let image = fixedImage else { return }
-        for l in layers { l.contents = image }
-        shown = .fixed
-        noteRecord(fixedBytes, poseNs: 0, frame: HostRenderTestPlan.frame, bytes: fixedRecord, q: nil, mode: "the fixed record")
-        if let why { AppLog.line("host render test: \(why)") }
-    }
-
-    /// A black opaque row [width] pixels wide (no record: the right eye's rows while frame info is sent).
-    private static func blackRow(_ width: Int) -> [UInt8] {
-        var out = [UInt8](repeating: 0, count: width * 4)
-        for i in 0..<width { out[i * 4 + 3] = 255 }
-        return out
-    }
-
-    private func removeRecords() {
-        GlassesControl.shared.setTestRecordShown(false)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        for l in layers { l.removeFromSuperlayer() }
-        CATransaction.commit()
-        layers.removeAll()
-        layerWindow = nil
-        fixedImage = nil
-        shown = .fixed
-        recordsDrawn = false
-    }
-
-    /// One row of RGBA pixels as an image one pixel tall; the layer stretches it over both rows.
-    private static func image(_ rgba: [UInt8], width: Int) -> CGImage? {
-        guard let provider = CGDataProvider(data: Data(rgba) as CFData) else { return nil }
-        return CGImage(width: width, height: 1, bitsPerComponent: 8, bitsPerPixel: 32, bytesPerRow: width * 4,
-                       space: CGColorSpaceCreateDeviceRGB(),
-                       bitmapInfo: CGBitmapInfo(rawValue: CGImageAlphaInfo.noneSkipLast.rawValue),
-                       provider: provider, decode: nil, shouldInterpolate: false, intent: .defaultIntent)
-    }
-
     // MARK: Logging
 
     private static func show(_ v: Int?) -> String { v.map { "\($0)" } ?? "?" }
@@ -988,39 +762,42 @@ final class HostRenderTest: ObservableObject {
         phase = .ending
         let why = stopWhy ?? "stopped"
         status = L("Ending: scene mode 0…")
-        GlassesControl.shared.endTest()
-        // The full record back on screen (the next frames) before scene mode 0, as host render has always been left.
-        try? await Task.sleep(nanoseconds: 100_000_000)
-        // Scene mode 0 with the record still drawn, as xreal-spatial-desk leaves host render (upstream Android stopped its
-        // records first, then sent scene mode 0; its version never held on a 1S, so not followed here); the settings
-        // thread sends it only if scene mode 1 may have been taken or the poses alone ran host render on this control
-        // link, then turns the glasses' log off.
+        let mine = engine.owner == .test
+        // The poses were started in this run (they may have stopped since, the screen gone).
+        let streamed = mine && engine.posesStarted
+        // The engine's end, first half: the fixed record back on screen (the next frames), then scene mode 0 with the
+        // record still drawn; the settings thread sends it only if scene mode 1 may have been taken or the poses alone
+        // ran host render on this control link, then turns the glasses' log off.
         // With scene mode 1 never sent the poses alone started host render: scene mode 0 goes out all the same.
-        let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries,
-                                                                 posesOnLink: streaming && !sceneAsked ? links : nil),
-                                                         timeoutS: 30)
+        let off: SettingsControl.TestAnswer?
+        if mine {
+            off = await engine.leave(posesOnLink: streamed && !sceneAsked ? links : nil)
+        } else {
+            // The engine never became the test's: nothing was drawn or streamed; the step still ends this run's hold.
+            GlassesControl.shared.endTest()
+            off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries, posesOnLink: nil), timeoutS: 30)
+        }
         let posesOnly = "scene mode 1 was never sent, and the glasses leave host render when the record and the poses stop"
         if let off, let r = off.result {
             AppLog.line("host render test: scene mode 0 answered, result \(r)")
         } else if off != nil {
             AppLog.line("host render test: scene mode 0: " + (sceneAsked || sceneMayBeOn ? "not answered or not sent; the next control link turns it off if needed"
-                : streaming ? "not answered or not sent; \(posesOnly)" : "not needed"))
-        } else if !sceneAsked && !sceneMayBeOn && streaming {
+                : streamed ? "not answered or not sent; \(posesOnly)" : "not needed"))
+        } else if !sceneAsked && !sceneMayBeOn && streamed {
             AppLog.line("host render test: scene mode 0: no answer from the settings thread; \(posesOnly)")
         } else {
             AppLog.line("host render test: scene mode 0: no answer from the settings thread; the next control link turns it off if needed")
         }
-        removeRecords()
-        if streaming {
+        if mine { engine.removeRecords() }
+        if streamed {
             let t = HostRenderLink.shared.takeTiming()
             let since = ProcessInfo.processInfo.systemUptime - timingAt
             if t.stats.sends > 0 { AppLog.line("host render test: poses, last window: " + t.stats.line(seconds: since, options: t.options)) }
             let fi = HostRenderLink.shared.takeFrameInfoStats()
             if fi.sent + fi.failed > 0 { AppLog.line("host render test: frame info, last window: \(fi.sent) sent, \(fi.failed) not") }
         }
-        HostRenderLink.shared.stop()
-        // The pose stream back as it always was, for "Glasses hold the Space", and the fusion's tilt as it always was.
-        HostRenderLink.shared.setOptions(.baseline)
+        // The pose stream stopped and back as it always was, and the fusion's tilt as it always was (the engine's).
+        if mine { engine.stopPoses() }
         if let began = tiltHoldAtStart {
             let now = Probe.shared.tiltHold()
             let steps = now.steps - began.steps
@@ -1054,12 +831,8 @@ final class HostRenderTest: ObservableObject {
             }
         }
         pullAtStart = nil
-        Probe.shared.setTiltHold(rateDegS: 0)
-        Probe.shared.setGentlePull(false)
         Probe.shared.setGyroMatrix(nil)
         factoryGyroSaid = nil
-        let streamed = streaming
-        streaming = false
         GlassesNetLog.shared.watch(nil)
         for o in observers { NotificationCenter.default.removeObserver(o) }
         observers.removeAll()
@@ -1090,8 +863,11 @@ final class HostRenderTest: ObservableObject {
         let src = seen.srcSizes.isEmpty ? "" : " src " + seen.srcSizes.joined(separator: ", ")
             + " (" + String(format: L("full size: %@"), HostRenderTestPlan.srcVerdict(seen)) + ")"
         status = result + " " + String(format: L("Ended: %@."), why) + src
+        if mine { engine.release() }
         running = false
         phase = .idle
-        endBackground()
+        engine.endBackground()
+        // "Glasses hold the Space" may start again now.
+        HostRenderLive.shared.update()
     }
 }

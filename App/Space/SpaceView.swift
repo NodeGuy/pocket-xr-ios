@@ -14,24 +14,12 @@ final class SpaceView: UIView {
     /// The glasses' vertical field of view; the phone's preview uses the same so it shows what the glasses would.
     var fovYDeg = GlassesOptics.auraFovYDeg
 
-    /// Host render's record goes on this frame: it runs, the picture is one (2D), and this is the glasses' own screen.
-    /// Decided once at the start of each frame (step), so the projection, the controller's tick and the record all see
-    /// the same answer.
-    private(set) var hostRenderDrawn = false
-
-    private func decideHostRender() {
-        guard SpaceController.shared.hostRenderActive, !sideBySide, let w = window else {
-            hostRenderDrawn = false
-            return
-        }
-        hostRenderDrawn = w.screen != UIScreen.main
-    }
-
     /// The vertical field the Space is drawn with: in host render the One's real one (the record must say what was
     /// drawn, and the glasses place the picture by it), else fovYDeg.
     private var drawFovYDeg: Double {
-        // The host render test's fixed record says the same field for each eye's half (HostRenderTestPlan.tangents).
-        guard hostRenderDrawn || HostRenderTest.shared.recordsDrawn else { return fovYDeg }
+        // Host render's record (the test's, or "Glasses hold the Space"'s, HostRenderEngine) says the same field for each
+        // eye's half (HostRenderTestPlan.tangents).
+        guard HostRenderEngine.shared.recordsDrawn else { return fovYDeg }
         return GlassesOptics.hostRenderFovYDeg(width: Double(eye.bounds.width), height: Double(eye.bounds.height))
     }
     /// Steady mode: one wide picture across the whole display (Ultrawide's 3840 x 1080 is one canvas, not two eyes;
@@ -138,8 +126,6 @@ final class SpaceView: UIView {
     private var noticeTimer: Timer?
     /// What is behind the windows (Android 1.6.37), drawn first.
     private let wallpaper = WallpaperLayer()
-    /// Host render's record over the top rows of the glasses' picture, over everything (HostRenderRecord).
-    private let record = HostRenderRecord()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -199,7 +185,6 @@ final class SpaceView: UIView {
         snapPreview.isHidden = true
         snapPreview.isUserInteractionEnabled = false
         front.addSubview(snapPreview)
-        layer.addSublayer(record)
     }
 
     /// Shows [text] in the middle of the view for [seconds].
@@ -317,7 +302,6 @@ final class SpaceView: UIView {
 
     @objc private func step(_ l: CADisplayLink) {
         let c = SpaceController.shared
-        decideHostRender()
         c.tick(now: l.timestamp, period: max(l.targetTimestamp - l.timestamp, 1.0 / 240), view: self)
         draw(head: c.head, windows: c.space.windows, focused: c.space.focused, pointer: c.pointer.aim,
              pointerDistance: c.pointerDistance, hovering: c.hover != nil)
@@ -420,9 +404,8 @@ final class SpaceView: UIView {
         if !dock.isHidden { dock.show(c.dockTiles(), hovered: c.dockHover) }
         if drawsFlat {
             drawFlat(windows: windows, focused: focused, pointer: pointer, hovering: hovering)
-            record.hide()
-            // Drawn flat, the frame has no head turn: the host render test's fixed record says so.
-            if HostRenderTest.shared.recordsDrawn { HostRenderTest.shared.placeRecords(head: nil, target: 0) }
+            // Drawn flat, the frame has no head turn: host render's fixed record says so.
+            if HostRenderEngine.shared.recordsDrawn { HostRenderEngine.shared.placeRecords(head: nil, target: 0) }
             CATransaction.commit()
             return
         }
@@ -498,26 +481,12 @@ final class SpaceView: UIView {
         CATransaction.commit()
     }
 
-    /// Host render: the frame's record, the pose it was just drawn from, over the top rows of the glasses' picture.
-    /// Only on the glasses' own screen, in one picture (2D), while host render runs; else none, and the glasses show the
-    /// frame as an ordinary picture.
+    /// Host render (the test, or "Glasses hold the Space"): the frame's details, the pose it was just drawn from, with
+    /// the record on the glasses' picture (HostRenderEngine); nothing while it doesn't run.
     private func placeRecord(head: Quat) {
-        // The host render test's records: its own layers, the fixed one or, drawn per frame, this frame's.
-        if HostRenderTest.shared.recordsDrawn {
-            HostRenderTest.shared.placeRecords(head: SpaceController.shared.headIsDrawnPerFrame ? head : nil,
-                                               target: SpaceController.shared.frameTarget)
-        }
-        guard hostRenderDrawn, let w = window else {
-            record.hide()
-            return
-        }
-        // The projection's own half angle tangents (projection()), for the whole picture: the glasses skip the record's
-        // rows themselves.
-        let b = eye.bounds
-        let tanY = tan(drawFovYDeg / 2 * .pi / 180)
-        let tanX = tanY * Double(max(b.width, 1) / max(b.height, 1))
-        record.show(head: head, tanX: tanX, tanY: tanY, named: HostRenderLink.shared.fed,
-                    origin: convert(CGPoint.zero, from: nil), widthPt: w.bounds.width, scale: w.screen.scale)
+        guard HostRenderEngine.shared.recordsDrawn else { return }
+        HostRenderEngine.shared.placeRecords(head: SpaceController.shared.headIsDrawnPerFrame ? head : nil,
+                                             target: SpaceController.shared.frameTarget)
     }
 }
 

@@ -16,6 +16,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         PcCrypto.installGcm()
         UIDeviceName.name = UIDevice.current.name
         _ = SpaceController.shared
+        // "Glasses hold the Space": watches its conditions from now on, and runs host render whenever they hold.
+        HostRenderLive.shared.setUp()
         MouseInput.shared.start()
         SelfTest.runIfAsked()
         SpaceSelfTest.runIfAsked()
