@@ -259,20 +259,27 @@ pair of glasses, and if the set changes the display's mode or re-plugs it, the r
 new mode) rather than going on to host render.
 The tilt and the drops are there from Follow and at 90 Hz too, so the glasses' Anchor is not known to be their cause.
 
-**The tilt after a quick turn, seen against the room (2026-12-30):** held still after one, a window's top edge was
-not parallel with a real horizontal line, and then levelled itself slowly and smoothly. So some of that tilt is not the
-head's own roll: it is the tracking's tilt left off by the turn and then pulled back by the accelerometer, which goes
-at about a second's pace (`HeadFusion.kp`, 1 per second). With the tilt held in a turn (the default since build 26) the
-tilt is the gyro's alone through the turn and 300 ms after, so whatever the gyro gets wrong in it (an axis not square
-in the frame reads part of a turn as a roll; no calibration of the sensor is applied) is there in full when the hold
-ends. How much is not yet measured: the roll the log gave across turns is the tracking's own, which cannot see its own
-error.
+**The tilt after a quick turn, seen against the room (2026-12-30):** held still after one, a window's top edge looked
+not parallel with a real horizontal line, and then levelled itself slowly and smoothly ("hard to tell, but I think").
+If so, some of that tilt is not the head's own roll but the tracking's tilt, left off by the turn and then pulled back
+by the accelerometer at about a second's pace (`HeadFusion.kp`, 1 per second). With the tilt held in a turn (the
+default since build 26) the tilt is the gyro's alone through the turn and 300 ms after, so whatever the gyro gets
+wrong in it is there in full when the hold ends; no calibration of the sensor is applied. A sensor merely tilted in
+the frame would not do it (gyro and accelerometer turn together); the gyro's axes not matching the accelerometer's,
+or not square to each other, would. The size is not measured: the log's roll "as the turn ended" against "after 2 s
+calm" moved by about 1 degree in the turns we have, which is a hint, with the head's own stillness not known.
 
-**Build 28 (not yet run): that error measured.** As each tilt hold ends, the tracking reads how far its up is from the
-accelerometer's (the mean of the first 50 steps the accelerometer is trusted in, within 500 ms), with the hold's
-length, the fastest turn and the gyro's sum over it; the test lists them as it ends. An error that grows with the yaw
-turned, and changes sign with the turn's direction, is an axis not square, and can be taken out with one number per
-axis. Nothing new is sent to the glasses.
+**Build 28 (not yet run): that disagreement measured.** Around each tilt hold the tracking now records how far its up
+is from the accelerometer's: just before the hold (the last 50 ms or so) and as it ends (the mean of the first 50
+steps the accelerometer is trusted in, within 500 ms, and how far they spread), with the hold's length, the fastest
+turn and the gyro's sum over it. The test lists the fastest twelve as it ends, signed as the turn is (too much roll
+reads with the roll's sign). What it reads is everything the two disagree by: the gyro's error over the hold, but
+also what was there before it (hence "before"), the accelerometer's own offset, and the head's stopping, which the 10
+percent gate on the accelerometer's size lets through (hence "spread"). Reading it: a gyro axis off by a fraction c
+leaves, after a yaw of psi, about c sin psi in one of roll and pitch and c (1 - cos psi) in the other, so one changes
+sign with the turn's direction and stops growing at 90 degrees, and the other does not change sign; fit both, on
+several turns, before taking anything out. Nothing new is sent to the glasses, and the orientation is worked out
+exactly as before.
 
 **Also learnt:**
 

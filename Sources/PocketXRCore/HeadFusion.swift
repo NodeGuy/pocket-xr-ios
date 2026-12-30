@@ -107,7 +107,11 @@ public final class HeadFusion: @unchecked Sendable {
     private var releasePending: TiltRelease?
     private var releaseAt: UInt64 = 0
     private var releaseSum = SIMD3<Double>(0, 0, 0)
+    private var releaseSq = 0.0
     private var releaseN = 0
+    /// The accelerometer's correction lately (about 50 ms), outside the holds: what a hold starts from.
+    private var correctionLately = SIMD3<Double>(0, 0, 0)
+    private var holdBefore = SIMD3<Double>(0, 0, 0)
     private var releases = [TiltRelease]()
     private var releaseCount = 0
     private var wantRecentre = true
@@ -159,18 +163,26 @@ public final class HeadFusion: @unchecked Sendable {
         releasePending = nil
     }
 
-    /// Build 28: what the gyro alone left the tilt off by over one tilt hold, read from the accelerometer as the hold
-    /// ended. A scene seen to tilt after a quick turn and then level itself over a second or two is this, corrected.
+    /// Build 28: how far the tracking's up was from the accelerometer's before one tilt hold and as it ended. The
+    /// change across the hold is what the gyro alone did to the tilt, as far as the accelerometer can be trusted in
+    /// those moments (it also reads the head's own stopping and starting, and has its own offset): spreadDeg says how
+    /// steady the reading after was. Sensor axes (the mount of a One Pro is not taken off).
     public struct TiltRelease: Equatable, Sendable {
         /// How long the hold lasted, seconds, and the fastest turn in it, deg/s.
         public var heldS: Double
         public var peakDegS: Double
         /// The gyro summed over the hold, degrees about the head's x (pitch), y (yaw) and z (roll).
         public var turnedDeg: SIMD3<Double>
-        /// The tilt's error as the hold ended, degrees about the head's x (pitch) and z (roll): the mean, over the
-        /// first tiltReleaseSteps steps the accelerometer was trusted in, of the turn its correction asked for.
+        /// Where the tracking stood against the accelerometer just before the hold (about its last 50 ms), in the
+        /// same sense as offDeg.
+        public var beforeDeg: SIMD3<Double>
+        /// Where it stood as the hold ended, degrees about x (pitch) and z (roll): the turn the tracking has too much
+        /// of (the opposite of the correction asked for), the mean over the first tiltReleaseSteps steps the
+        /// accelerometer was trusted in. The same sign as turnedDeg for a gyro that reads too much.
         public var offDeg: SIMD3<Double>
-        /// The hold ended at its longest (tiltHoldMaxNs) with the head still turning, so the reading is in motion.
+        /// How far those steps' readings lay from their mean (root mean square), degrees.
+        public var spreadDeg: Double
+        /// The hold ended at its longest (tiltHoldMaxNs), not by the head going calm: the head may still be turning.
         public var capped: Bool
     }
 
@@ -179,7 +191,7 @@ public final class HeadFusion: @unchecked Sendable {
     public static let tiltReleaseWithinNs: UInt64 = 500_000_000
     public static let tiltReleasesKept = 200
 
-    /// The holds measured so far (all of them counted, the first tiltReleasesKept kept).
+    /// The holds measured so far (all of them counted, the last tiltReleasesKept kept).
     public var tiltReleases: (all: Int, kept: [TiltRelease]) {
         lock.lock(); defer { lock.unlock() }
         return (releaseCount, releases)
@@ -296,16 +308,19 @@ public final class HeadFusion: @unchecked Sendable {
                 holdBeganTs = s.timestampNs
                 holdPeak = 0
                 holdTurned = SIMD3<Double>(0, 0, 0)
+                holdBefore = correctionLately * (-180 / Double.pi)
                 releasePending = nil
             }
             holdPeak = max(holdPeak, (w * w).sum().squareRoot())
             holdTurned += w * dt
         } else if wasTiltHeld {
             let toDeg = 180 / Double.pi
-            releasePending = TiltRelease(heldS: Double(Int64(bitPattern: s.timestampNs &- holdBeganTs)) / 1e9, peakDegS: holdPeak * toDeg,
-                                         turnedDeg: holdTurned * toDeg, offDeg: SIMD3<Double>(0, 0, 0), capped: capped)
+            releasePending = TiltRelease(heldS: max(0, Double(Int64(bitPattern: s.timestampNs &- holdBeganTs)) / 1e9), peakDegS: holdPeak * toDeg,
+                                         turnedDeg: holdTurned * toDeg, beforeDeg: holdBefore, offDeg: SIMD3<Double>(0, 0, 0),
+                                         spreadDeg: 0, capped: capped)
             releaseAt = s.timestampNs
             releaseSum = SIMD3<Double>(0, 0, 0)
+            releaseSq = 0
             releaseN = 0
         }
         wasTiltHeld = tiltHeld
@@ -318,18 +333,26 @@ public final class HeadFusion: @unchecked Sendable {
                 am.z * upEst.x - am.x * upEst.z,
                 am.x * upEst.y - am.y * upEst.x
             )
+            correctionLately = correctionLately * 0.98 + e * 0.02
             if let pending = releasePending {
                 let since = Int64(bitPattern: s.timestampNs &- releaseAt)
                 if since < 0 || since > Int64(Self.tiltReleaseWithinNs) {
                     releasePending = nil
                 } else {
                     releaseSum += e
+                    releaseSq += (e * e).sum()
                     releaseN += 1
                     if releaseN >= Self.tiltReleaseSteps {
                         var done = pending
-                        // |e| is the sine of the angle between the two ups: the angle itself, this small.
-                        done.offDeg = releaseSum / Double(releaseN) * (180 / Double.pi)
-                        if releases.count < Self.tiltReleasesKept { releases.append(done) }
+                        let n = Double(releaseN)
+                        let mean = releaseSum / n
+                        let toDeg = 180 / Double.pi
+                        // |e| is the sine of the angle between the two ups: the angle itself, this small. e is the turn
+                        // asked for; the tracking has the opposite too much.
+                        done.offDeg = mean * (-toDeg)
+                        done.spreadDeg = max(0, releaseSq / n - (mean * mean).sum()).squareRoot() * toDeg
+                        if releases.count >= Self.tiltReleasesKept { releases.removeFirst() }
+                        releases.append(done)
                         releaseCount += 1
                         releasePending = nil
                     }

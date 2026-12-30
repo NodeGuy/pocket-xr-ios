@@ -492,6 +492,14 @@ final class Build28Tests: XCTestCase {
         let off = (one.offDeg.x * one.offDeg.x + one.offDeg.z * one.offDeg.z).squareRoot()
         XCTAssertEqual(off, 2.8, accuracy: 0.15)
         XCTAssertEqual(one.offDeg.y, 0, accuracy: 0.01)
+        // The sign is the turn's: the gyro read 3 degrees of roll that never were, and the tracking has them too much.
+        XCTAssertEqual(one.turnedDeg.z, -3, accuracy: 0.05)
+        XCTAssertEqual(one.offDeg.z, -2.42, accuracy: 0.1)
+        XCTAssertEqual(one.offDeg.x, -1.4, accuracy: 0.1)
+        // Level and at rest before it, and a steady reading after.
+        XCTAssertEqual(one.beforeDeg.x, 0, accuracy: 0.01)
+        XCTAssertEqual(one.beforeDeg.z, 0, accuracy: 0.01)
+        XCTAssertLessThan(one.spreadDeg, 0.1)
     }
 
     func testAGyroThatReadsTrueLeavesNothingOff() throws {
@@ -508,12 +516,27 @@ final class Build28Tests: XCTestCase {
         XCTAssertEqual(long.heldS, 2.001, accuracy: 0.002)
     }
 
-    func testTheLineSaysWhatEachTurnLeftOff() {
-        let none = HostRenderTestPlan.tiltReleasesLine([], all: 0)
-        XCTAssertTrue(none.contains("none measured"))
-        let r = HeadFusion.TiltRelease(heldS: 0.6, peakDegS: 279, turnedDeg: SIMD3(-2, 61.5, 3), offDeg: SIMD3(-0.4, 0, 2.1), capped: false)
-        let line = HostRenderTestPlan.tiltReleasesLine([r], all: 1)
-        XCTAssertTrue(line.contains("1: turned yaw +61.5 pitch -2.0 roll +3.0 deg in 0.60 s, peak 279 deg/s: off by roll +2.1 pitch -0.4 deg"), line)
-        XCTAssertTrue(line.contains("1 measured in all, the largest with the head calm: roll 2.1, pitch 0.4 deg"), line)
+    func testTheLineSaysWhereTheTiltStoodAroundEachTurn() {
+        XCTAssertTrue(HostRenderTestPlan.tiltReleasesLine([], all: 0).contains("none measured"))
+        XCTAssertTrue(HostRenderTestPlan.tiltReleasesLine([], all: 3).contains("3 measured, none kept"))
+        let quick = HeadFusion.TiltRelease(heldS: 0.6, peakDegS: 279, turnedDeg: SIMD3(-2, 61.5, 3), beforeDeg: SIMD3(0, 0, 0.1),
+                                           offDeg: SIMD3(-0.4, 0, 2.1), spreadDeg: 0.24, capped: false)
+        var glance = quick
+        glance.peakDegS = 40
+        glance.offDeg = SIMD3(0, 0, 9)
+        var long = quick
+        long.peakDegS = 300
+        long.capped = true
+        long.offDeg = SIMD3(7, 0, 0)
+        let line = HostRenderTestPlan.tiltReleasesLine([glance, quick, long], all: 5, shown: 2)
+        // The two fastest, in the order they came, under their own numbers; the glance is left out of the list.
+        XCTAssertTrue(line.contains("2: turned yaw +61.5 pitch -2.0 roll +3.0 deg in 0.60 s, peak 279 deg/s: before roll +0.1 pitch +0.0, "
+            + "after roll +2.1 pitch -0.4, spread 0.2 deg; 3: turned"), line)
+        XCTAssertFalse(line.contains("1: turned"), line)
+        XCTAssertTrue(line.contains("(the hold ended at its limit, not by the head going calm)"), line)
+        // The largest is over all the kept that ended calm, shown or not.
+        XCTAssertTrue(line.contains("; 5 measured in all, 3 kept, the 2 fastest shown; the largest after, of the kept that ended with the head calm: "
+            + "roll 9.0, pitch 0.4 deg"), line)
+        XCTAssertTrue(HostRenderTestPlan.tiltReleasesLine([long], all: 1).contains("none of the kept ended with the head calm"))
     }
 }

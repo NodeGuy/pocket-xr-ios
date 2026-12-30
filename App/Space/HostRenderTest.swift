@@ -1025,7 +1025,7 @@ final class HostRenderTest: ObservableObject {
         if let began = tiltReleasesAtStart {
             let now = Probe.shared.tiltReleases()
             if now.fusion == began.fusion, now.all >= began.all {
-                let mine = Array(now.kept.dropFirst(min(began.all, now.kept.count)))
+                let mine = Array(now.kept.suffix(min(now.all - began.all, now.kept.count)))
                 AppLog.line(HostRenderTestPlan.tiltReleasesLine(mine, all: now.all - began.all))
             }
         }

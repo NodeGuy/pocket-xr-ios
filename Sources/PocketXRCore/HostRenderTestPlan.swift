@@ -327,25 +327,35 @@ public enum HostRenderTestPlan {
             + "scene 1 to 0 \(seen.sceneDrops) times (the test's own included)\(errors)"
     }
 
-    /// Build 28: the run's tilt holds as one line: what the gyro alone left the tracking's tilt off by after each quick
-    /// turn (the first [shown] of them, then the largest), read from the accelerometer as the hold ended.
-    public static func tiltReleasesLine(_ r: [HeadFusion.TiltRelease], all: Int, shown: Int = 10) -> String {
-        let head = "host render test: the tracking's tilt after each quick turn, against the accelerometer as the tilt hold ended"
-        guard all > 0, !r.isEmpty else {
+    /// Build 28: the run's tilt holds as one line: where the tracking's up stood against the accelerometer's before
+    /// each quick turn and as its hold ended. The [shown] fastest of [r] (the run's, the last kept of [all]), in order.
+    public static func tiltReleasesLine(_ r: [HeadFusion.TiltRelease], all: Int, shown: Int = 12) -> String {
+        let head = "host render test: the tracking's tilt against the accelerometer around each quick turn"
+        guard all > 0 else {
             return head + ": none measured (no turn above the hold's rate, the hold off, or the head never calm after one)"
         }
+        guard !r.isEmpty else { return head + ": \(all) measured, none kept" }
         func signed(_ v: Double) -> String { String(format: "%+.1f", v) }
+        let fastest = r.indices.sorted { r[$0].peakDegS > r[$1].peakDegS }.prefix(max(1, shown)).sorted()
         var parts = [String]()
-        for (i, t) in r.prefix(shown).enumerated() {
+        for i in fastest {
+            let t = r[i]
             let turned: String = "yaw \(signed(t.turnedDeg.y)) pitch \(signed(t.turnedDeg.x)) roll \(signed(t.turnedDeg.z))"
             let timing: String = String(format: "%.2f s, peak %.0f deg/s", t.heldS, t.peakDegS)
-            let off: String = "off by roll \(signed(t.offDeg.z)) pitch \(signed(t.offDeg.x)) deg"
-            parts.append("\(i + 1): turned \(turned) deg in \(timing)\(t.capped ? ", still turning" : ""): \(off)")
+            let before: String = "before roll \(signed(t.beforeDeg.z)) pitch \(signed(t.beforeDeg.x))"
+            let after: String = "after roll \(signed(t.offDeg.z)) pitch \(signed(t.offDeg.x))"
+            let spread: String = String(format: "spread %.1f deg", t.spreadDeg)
+            let limit: String = t.capped ? " (the hold ended at its limit, not by the head going calm)" : ""
+            parts.append("\(i + 1): turned \(turned) deg in \(timing): \(before), \(after), \(spread)\(limit)")
         }
         let calm = r.filter { !$0.capped }
         let worstRoll: Double = calm.map { abs($0.offDeg.z) }.max() ?? 0
         let worstPitch: Double = calm.map { abs($0.offDeg.x) }.max() ?? 0
-        let tail: String = String(format: "; %d measured in all, the largest with the head calm: roll %.1f, pitch %.1f deg", all, worstRoll, worstPitch)
-        return head + " (what the gyro alone left it off by; it then levels at about a second's pace): " + parts.joined(separator: "; ") + tail
+        let counts: String = "; \(all) measured in all, \(r.count) kept, the \(parts.count) fastest shown"
+        let worst: String = calm.isEmpty ? "; none of the kept ended with the head calm"
+            : String(format: "; the largest after, of the kept that ended with the head calm: roll %.1f, pitch %.1f deg", worstRoll, worstPitch)
+        return head + " (degrees the tracking's up has too much of, the sign as the turn's; the gyro alone ran between before and after;"
+            + " the accelerometer also reads the head's own stopping, so a large spread is a poor reading): "
+            + parts.joined(separator: "; ") + counts + worst
     }
 }
