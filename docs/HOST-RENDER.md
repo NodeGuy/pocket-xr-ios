@@ -1,4 +1,4 @@
-# Host render: where it stands (29 Dec 2026, solved in build 17)
+# Host render: where it stands (30 Dec 2026; fixed frames solved in build 17, frames drawn per frame in progress)
 
 Notes for picking the host render work back up: what works, what we learnt, and the tests still to run. Glasses:
 XREAL 1S (firmware 15.1.03.714, pilot 2.1.0). Phone: iPhone 15 Pro Max, iOS 27.2.1. Mac: Apple-silicon MacBook Pro.
@@ -12,6 +12,11 @@ How we know each thing is marked: **measured** (seen on the wire, in the glasses
   and by eye: "it looked great"). They choose their display rate at the moment the pose stream switches them into
   host render, and only choose 90 Hz if scene mode 1 is already set. Sent after the poses (our old order), they stay
   at 60 Hz, and 60 Hz is what showed most of the jitter. See "Solved: 90 Hz from the start" below.
+- **Frames drawn per frame (builds 18-22): clean at 60 and 120 Hz, flashing at 90 Hz** (measured, by eye and in the
+  glasses' log). With each frame drawn from the head and its details sent over the network, the picture is steady
+  while the glasses show it at 60 Hz or at 120 Hz (Anchor), and flashes constantly at 90 Hz: for a single frame the
+  whole scene sits about 20 px off. Scene mode 1 is what puts the glasses at 90 Hz, so build 23 no longer sends it.
+  See "Frames drawn per frame" below.
 - **Host render works on the 1S from an iPhone** (measured): scene mode 1, a record in each frame's top two pixel
   rows, and head poses streamed to the glasses' remote tracker. 2D and 3D side by side both hold; the glasses' screen
   must be set to 154" at 4 m.
@@ -64,26 +69,82 @@ LSR (205) again. Build 17's log:
 Held at 90 Hz for the rest of the run with no drops. The glasses' error counts for the run were tiny (not shown 3,
 address mismatch 1, pose error 3).
 
-**Settings for the test** (Settings, The Space, developer): "Scene mode before the poses" on (the default) does the
-above. "Re-enter for 90 Hz" (on by default) is a fallback: if the glasses' log still shows host render at 60 Hz a few
-seconds in, it sends scene mode 0 and 1 once more (one brief flash) and they come back at 90 Hz. With the new order it
-was not needed.
+**Settings for the test** (Settings, The Space, developer; builds 17-22): "Scene mode before the poses" on did the
+above. "Re-enter for 90 Hz" was a fallback: if the glasses' log still showed host render at 60 Hz a few seconds in, it
+sent scene mode 0 and 1 once more (one brief flash) and they came back at 90 Hz. With the new order it was not needed.
+Since build 23 both are one choice, "Glasses display rate": "90 Hz" does the above; "Their own" (the default) sends no
+scene mode 1 at all (see "Frames drawn per frame").
 
 **Other things learnt along the way:**
 
 - The glasses' display mode (10078, read only) reads 5 (3840x1080 at 60) in 3D side by side from the iPhone. Setting
   it (10079) was not needed and stays unsent.
-- The 1S display can run at 120 Hz, but only with 120 Hz input (a Mac desktop in 2D logged `fps:119_120`). From a
-  60 Hz source under host render the glasses chose 90 Hz.
+- The 1S display can run at 120 Hz from 60 Hz input too: in Anchor mode, with scene mode 1 not yet set, host render
+  came up at `fps:59_120` (build 17 on; see "Frames drawn per frame"). With scene mode 1 set the glasses choose 90 Hz.
 - **Pose lead: keep it at 0.** Any lead above 0 made the whole scene jump about 10 px from time to time.
-- **"Drawn per frame" records still fail:** with a record that changes every frame, the glasses drop out of host
-  render every 1-7 s, with their `addr_mismatch` count rising at each drop (their `pose_error` count does not move).
-  Cause not known. The fixed record (no turn, frame 1, the glasses do the whole warp) holds.
+- **"Drawn per frame" with the full record in the picture fails:** with a record that changes every frame, the
+  glasses drop out of host render every 1-7 s, with their `addr_mismatch` count rising at each drop (their
+  `pose_error` count does not move). The fixed record (no turn, frame 1, the glasses do the whole warp) holds. Since
+  build 22 the per-frame details go over the network instead; see "Frames drawn per frame".
 - The glasses' log lines that matter here are kept in the app's log since build 15: `vo info resolution`,
   `low_delay_config enable`, `dp edid`, `dpu0 fps`, `recenter costs`, and the perception and brightness lines.
 
 **Still to do:** use the same order (scene mode 1 before the poses) outside the developer test, wherever the app turns
 host render on ("Glasses hold the Space" in 2D, and any 3D path).
+
+## Frames drawn per frame (builds 18-23)
+
+With the fixed record the glasses do the whole warp, so only what is straight ahead when the test starts is ever
+drawn. To show the whole Space, each frame has to be drawn from the head and tell the glasses which pose it was drawn
+from.
+
+**How the details travel (build 22, "network only").** Before each frame the phone sends frame info (render message
+102) on the pose connection: the frame number, the pose, its time on the glasses' clock, each eye's tangents. In the
+picture there is only a small record (magic `bb 0e 63 7b`, the frame number and a time; 21-22 bytes, 225 pixels at
+the top left of the left eye). The glasses read one record from the start of the picture and look the rest up by
+frame number (read). The full record redrawn every frame (about 1,500 changed pixels per eye) made the glasses leave
+host render every 1-2 s; the small one cut that to one drop every 8 s or more (measured).
+
+**What decides the glasses' display rate, in full** (measured, builds 17-22):
+
+- The rate is worked out at every entry into host render, including the automatic re-entry after a drop.
+- Scene mode 1 (10281 = 1) set at that moment: 90 Hz (`oled_resolution:3`).
+- Not set: the rate of the glasses' own mode. Normal (perception type 2): 60 Hz (`oled_resolution:1`). Anchor
+  (perception type 1): 120 Hz (`oled_resolution:4`, status `fps:59_120`), with the whole picture shown, not cropped.
+- The pose stream alone starts host render and brings the glasses back after a drop; scene mode 1 is not needed for
+  either (inferred from the log's order of events; build 23 tests it for a whole run).
+- So a run that starts at 60 or 120 Hz with scene mode 1 sent after the poses falls to 90 Hz at its first drop.
+
+**The flash at 90 Hz** (measured by eye; the glasses log nothing for it, and between drops none of their counters
+move, though each drop adds a few to `not_shown` and `addr_mismatch`):
+
+- Frames drawn per frame at 60 Hz in, 90 Hz out: constant flashing. For one frame the whole scene is about 20 px
+  off, about 0.4 degrees, roughly one or two frames of head motion.
+- Giving each frame's pose a time in the future ("Predicted") instead of now changes nothing.
+- Fixed frames over the same network path barely flash (only around drops), so it is the pairing: the glasses warp a
+  picture with a neighbouring frame's pose. Our picture and its record reach the display in one transaction and the
+  encoder self-check passes on every record, so the mix-up is after the picture leaves the app (inferred).
+- At 60 Hz out and at 120 Hz out there is no flashing: 33 s and 39 s clean while turning, until the first drop. Both
+  runs then came back at 90 Hz (scene mode 1 was set by then) and flashed. At 90 Hz every picture is shown for one
+  and a half panel frames; at 60 and 120 for a whole number.
+
+**Drops** (measured): at 60 and 120 Hz, one after 33 s and one after 39 s; at 90 Hz one every 2-10 s once they start.
+The glasses log no reason before `scene_mode changed from: 1 to 0`. Cause not known. A drop and re-entry at the same
+rate takes about 40 ms; with a rate change about 300 ms.
+
+**Build 23 (not yet run):** scene mode 1 is not sent ("Glasses display rate: Their own"), so the glasses should hold
+their own rate through drops: 120 Hz in Anchor, 60 Hz otherwise. Scene mode 0 still goes out at the end (if the
+control link is still the one the run started on). The run is
+3 minutes, to count drops at one rate.
+
+**Also learnt:**
+
+- The glasses' reasons for bad frames are kept in the app's log since build 22 (`use padding color reason`,
+  `src frame_id inconsistent`, `Failed to get metadata`, `bw decode`, and others). During the flashing none of the
+  failure lines appear.
+- The phone's clock and the glasses' clock drift apart by about 3 parts in a million at most (the clock offset read at the
+  start of runs a minute apart), so a clock offset fixed once per run is fine.
+- Poses stay at 1 kHz with lead 0: the glasses warp each frame strip by strip from the newest pose.
 
 ## What host render is
 
@@ -109,7 +170,7 @@ Code: `Sources/PocketXRCore/HostRender.swift` (record and pose messages), `HostR
   shrunk source (`src 1840x1152` in their log); the record's dots stay visible along the top edge and the jitter
   stays. At 154" the source is full size (`src 1920x1198` in 2D, `src 3840x1078` in 3D) and both go away.
 - **2D** ("Glasses hold the Space" in Settings, build 9): held 70 s, no dots, about 1 px of jitter left.
-- **3D side by side** ("Host render test (3D, 60 s)" in Settings, The Space, build 10): held the full 60 s twice, windows have
+- **3D side by side** ("Host render test (3D, 60 s)" in Settings, The Space, build 10; 3 minutes since build 23): held the full 60 s twice, windows have
   depth, no dots. Glasses' status: `scene:1 percep:100`, `src 3840x1078`, `fps 59_60`, `pose_error` constant after
   the start.
 
@@ -140,7 +201,7 @@ What we found:
 Build 11 (commit e55e0e4) adds live controls to the host render test. They only affect the test's own pose stream;
 "Glasses hold the Space" always sends the baseline, and every start of the stream begins from a fresh state.
 
-Where: Settings, The Space, under "Host render test (3D, 60 s)", in "Pose timing (host render test only, live)".
+Where: Settings, The Space, under "Host render test (3D, 3 min)" (60 s before build 23), in "Pose timing (host render test only, live)".
 Each change is logged and takes effect at once while the test runs. The values are kept between runs until the app
 is closed, then go back to the defaults.
 
@@ -155,8 +216,8 @@ Defaults (lead 0, velocity off, bias off, bursts) are what earlier builds sent.
 
 ### How to run it
 
-1. Glasses at 154" in their menu. Connect, open the app, start "Host render test (3D, 60 s)". The test stops itself
-   after 60 s; run it again as often as needed (the controls keep their values while the app stays open).
+1. Glasses at 154" in their menu. Connect, open the app, start "Host render test (3D, 3 min)". The test stops itself
+   after 3 minutes (60 s before build 23); run it again as often as needed (the controls keep their values while the app stays open).
 2. Turn your head left and right at a steady, fairly quick speed, watching the edges of a window's text.
 3. **Lead first:** step it up from 0 in 5 ms steps, a few seconds each, and note where the jitter is smallest. Then
    step past it: too much lead makes the windows run ahead of the head (the opposite error).

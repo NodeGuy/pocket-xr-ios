@@ -1080,8 +1080,12 @@ extension SettingsControl {
         /// to turn off).
         case sceneReenter(link: Int, waitS: Double)
         /// Scene mode 0 (10281, an empty request), up to [tries] times until answered, then the glasses' log off (10280,
-        /// an empty request) and the listener closed, as host render's own off. Runs even after endTest.
-        case sceneOff(tries: Int)
+        /// an empty request) and the listener closed, as host render's own off. Runs even after endTest. Scene mode 0
+        /// goes out only if scene mode 1 may have been taken, or with [posesOnLink]: the test streamed its poses
+        /// without ever sending scene mode 1 (PoseTiming.Options.noSceneMode), and they alone start host render. That
+        /// counts only while the control link is still number [posesOnLink]: on a later link (a re-plug since) those
+        /// poses are long gone and nothing is on.
+        case sceneOff(tries: Int, posesOnLink: Int?)
     }
 
     /// What a step did. [ok]: done as asked (for scene mode, answered with result 0).
@@ -1094,7 +1098,8 @@ extension SettingsControl {
         /// Seconds the control link has been open; nil with no link.
         public var linkOpenS: Double?
 
-        /// The re-entry only: whether scene mode 1 is taken (or may be) after it.
+        /// The re-entry: whether scene mode 1 is taken (or may be) after it. linkAge: whether scene mode 1 may be on
+        /// now (taken, or left on by an earlier run whose closing 0 went unanswered).
         public var sceneHeld: Bool?
 
         public init(ok: Bool, result: Int? = nil, stereo: Int? = nil, linkOpenS: Double? = nil) {
@@ -1152,6 +1157,7 @@ extension SettingsControl {
         answer.linkOpenS = Date().timeIntervalSince(linkOpenedAt)
         if case .linkAge = step {
             answer.ok = true
+            answer.sceneHeld = sceneSent || Self.sceneLeftOn
             return answer
         }
         // Host render is for the One family only; a quit's restore already put the glasses back.
@@ -1163,8 +1169,11 @@ extension SettingsControl {
             plog("host render test: \(step): the app is putting the glasses back for a quit; nothing more sent")
             return answer
         }
-        if case .sceneOff(let tries) = step {
-            answer.result = testSceneOff(l, tries: tries)
+        if case .sceneOff(let tries, let posesOnLink) = step {
+            if let on = posesOnLink, on != state.linksOpened {
+                plog("host render test: the poses ran while control link number \(on) was open, this is number \(state.linksOpened); no scene mode 0 for them")
+            }
+            answer.result = testSceneOff(l, tries: tries, byPoses: posesOnLink == state.linksOpened)
             answer.ok = answer.result == 0
             return answer
         }
@@ -1351,7 +1360,7 @@ extension SettingsControl {
     }
 
     /// Scene mode 0 up to [tries] times on [l] until answered, then the glasses' log off; the glasses' result, or nil.
-    private func testSceneOff(_ l: ControlLink, tries: Int) -> Int? {
+    private func testSceneOff(_ l: ControlLink, tries: Int, byPoses: Bool) -> Int? {
         defer {
             if netLogOn {
                 if !l.closed { _ = try? l.request("net log off (10280, empty)") { try ControlWire.netLogFrame($0, on: false) } }
@@ -1359,9 +1368,12 @@ extension SettingsControl {
                 GlassesNetLog.shared.stop()
             }
         }
-        guard sceneSent || Self.sceneLeftOn else {
+        guard sceneSent || Self.sceneLeftOn || byPoses else {
             plog("host render test: scene mode 1 was never taken; no scene mode 0 needed")
             return nil
+        }
+        if !sceneSent && !Self.sceneLeftOn {
+            plog("host render test: scene mode 1 was never sent, but the poses alone start host render; scene mode 0 all the same")
         }
         var result: Int?
         for attempt in 1...max(1, tries) {

@@ -1,6 +1,6 @@
 import Foundation
 
-/// The host render test (Settings, "Host render test (3D, 60 s)"): one press finds out whether the XREAL One family's
+/// The host render test (Settings, "Host render test (3D, 3 min)"): one press finds out whether the XREAL One family's
 /// glasses take host render (HostRender) from 3D side by side, 3840x1080 at 60 Hz, each eye's half 1920x1080. The
 /// first try, in 2D at 1920x1200, never got the records read; Pocket XR for Android, XREAL's own iOS SDK and the Aura
 /// all point to 3D side by side.
@@ -18,8 +18,9 @@ public enum HostRenderTestPlan {
     /// The glasses' 3D side by side input, pixels.
     public static let pictureWidth = 3840
     public static let pictureHeight = 1080
-    /// How long the test holds host render, seconds (Android's FIXED_TEST_MS).
-    public static let runS = 60.0
+    /// How long the test holds host render, seconds (60 until build 23, as Android's FIXED_TEST_MS; 3 minutes since,
+    /// to count the glasses' drops at one display rate).
+    public static let runS = 180.0
     /// How long the glasses' screen is waited for in 3840x1080 after 3D is asked for, seconds.
     public static let screenWaitS = 10.0
     /// Android's guard (GlassesWarp.kt, MIN_GLASSES_UP_MS): no scene mode 1 to glasses up less than this. iOS can't read
@@ -313,8 +314,9 @@ public enum HostRenderTestPlan {
     }
 
     /// The one line summary for "host render test: done". [confirmed3D]: the glasses read back 3D side by side.
-    public static func summary(_ seen: Seen, sceneAnswer: Int?, sceneSent: Bool, confirmed3D: Bool, why: String) -> String {
-        let answer = !sceneSent ? "not sent" : (sceneAnswer.map { $0 == 0 ? "accepted" : "refused (result \($0))" } ?? "not answered")
+    public static func summary(_ seen: Seen, sceneAnswer: Int?, sceneSent: Bool, confirmed3D: Bool, why: String,
+                               noSceneMode: Bool = false) -> String {
+        let answer = !sceneSent ? (noSceneMode ? "not sent (the glasses' own display rate)" : "not sent") : (sceneAnswer.map { $0 == 0 ? "accepted" : "refused (result \($0))" } ?? "not answered")
         let held = seen.held ? "yes" : seen.scene1 ? "no (scene 1 seen, never with tracker 100)" : "no (no scene 1 seen)"
         let src = seen.srcSizes.isEmpty ? "none" : seen.srcSizes.joined(separator: ", ")
         let fps = seen.fps.isEmpty ? "" : "; fps \(seen.fps.joined(separator: ", "))"

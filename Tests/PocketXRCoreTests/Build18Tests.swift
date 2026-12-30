@@ -95,3 +95,32 @@ final class Build22Tests: XCTestCase {
         XCTAssertTrue(o.description.contains("small record on the left eye only"))
     }
 }
+
+final class Build23Tests: XCTestCase {
+    func testDescriptionSaysSceneModeIsNotSent() {
+        var o = PoseTiming.Options()
+        XCTAssertFalse(o.noSceneMode)
+        XCTAssertTrue(o.description.contains("scene mode before the poses"))
+        XCTAssertTrue(o.description.contains("re-enter for 90 Hz on"))
+        o.noSceneMode = true
+        XCTAssertTrue(o.description.contains("scene mode 1 not sent (the glasses' own display rate)"))
+        XCTAssertFalse(o.description.contains("re-enter for 90 Hz"))
+        XCTAssertFalse(o.description.contains("the poses"))
+        XCTAssertNotEqual(o, PoseTiming.Options())
+    }
+
+    func testSummarySaysWhySceneModeWasNotSent() {
+        let seen = HostRenderTestPlan.Seen()
+        let plain = HostRenderTestPlan.summary(seen, sceneAnswer: nil, sceneSent: false, confirmed3D: true, why: "x")
+        XCTAssertTrue(plain.contains("scene mode 1 not sent;"))
+        let own = HostRenderTestPlan.summary(seen, sceneAnswer: nil, sceneSent: false, confirmed3D: true, why: "x", noSceneMode: true)
+        XCTAssertTrue(own.contains("scene mode 1 not sent (the glasses' own display rate);"))
+        // Sent after all (the 90 Hz choice): the answer wins.
+        let sent = HostRenderTestPlan.summary(seen, sceneAnswer: 0, sceneSent: true, confirmed3D: true, why: "x", noSceneMode: true)
+        XCTAssertTrue(sent.contains("scene mode 1 accepted;"))
+    }
+
+    func testTheRunIsThreeMinutes() {
+        XCTAssertEqual(HostRenderTestPlan.runS, 180)
+    }
+}

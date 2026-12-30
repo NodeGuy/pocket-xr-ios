@@ -2,7 +2,7 @@ import PocketXRCore
 import QuartzCore
 import UIKit
 
-/// The host render test (Settings, "Host render test (3D, 60 s)"; HostRenderTestPlan): one press finds out whether XREAL
+/// The host render test (Settings, "Host render test (3D, 3 min)"; HostRenderTestPlan): one press finds out whether XREAL
 /// One family glasses take host render from 3D side by side, 3840x1080 at 60 Hz.
 ///
 ///   1. Refused, with nothing sent, unless the glasses are a screen, the control link is open, the glasses picked are
@@ -14,7 +14,11 @@ import UIKit
 ///   5. The fixed record at x = 0 and x = 1920 of the top two rows, the head's poses streamed to the glasses' remote
 ///      tracker (the record names it), then, as xreal-spatial-desk's hostrender.py, scene mode 1 (10281 = 1) and glasses
 ///      mode LSR (205 in device message 11000; the poses' connection sent one already when it opened).
-///   6. 60 s with the glasses' status lines logged, then scene mode 0 (tried 3 times), the record off, the poses
+///      By default (build 23, PoseTiming.Options.noSceneMode) scene mode 1 is not sent at all: the poses alone start
+///      host render, and the glasses keep their own display rate under it (60 Hz, 120 Hz in Anchor), also when they
+///      come back from a drop. With scene mode 1 set they come back from every drop at 90 Hz, where frames drawn per
+///      frame flash (60 Hz in, 90 Hz out); at 60 and 120 Hz they don't.
+///   6. 3 minutes with the glasses' status lines logged, then scene mode 0 (tried 3 times), the record off, the poses
 ///      stopped and the glasses' log off; the glasses stay in 3D. It ends early on a second press, the app going to the
 ///      background, the glasses' screen going or changing, or the control link closing.
 ///
@@ -40,7 +44,14 @@ final class HostRenderTest: ObservableObject {
 
     /// The pose timing controls (PoseTiming): set before or during the test, applied to its pose stream live, and the
     /// stream put back to the baseline when it ends. Kept for the next test in this run of the app only.
-    @Published private(set) var timing = HostRenderTest.networkOnly(.baseline, perFrame: true)
+    @Published private(set) var timing = HostRenderTest.defaults
+
+    /// What the test starts with: frames drawn per frame, their details over the network, scene mode 1 not sent.
+    private static var defaults: PoseTiming.Options {
+        var o = networkOnly(.baseline, perFrame: true)
+        o.noSceneMode = true
+        return o
+    }
 
     /// Network only (build 22): frame details always go over the network (frame info before each frame, the small
     /// record in the left eye's rows). A full record that changes per frame drops the glasses out of host render.
@@ -117,6 +128,10 @@ final class HostRenderTest: ObservableObject {
     private var links = 0
     private var seen = HostRenderTestPlan.Seen()
     private var sceneAsked = false
+    /// This run's PoseTiming.Options.noSceneMode, read once at the start: scene mode 1 is not sent.
+    private var noScene = false
+    /// This run stopped because an earlier run's scene mode 1 may still be on (the link age step said so).
+    private var sceneMayBeOn = false
     private var sceneAnswer: Int?
     /// The glasses read 3D side by side back (10273 = 1) after the test's 3D step.
     private var confirmed3D = false
@@ -177,12 +192,17 @@ final class HostRenderTest: ObservableObject {
         sceneAsked = false
         sceneAnswer = nil
         confirmed3D = false
+        noScene = timing.noSceneMode
+        sceneMayBeOn = false
+        let sceneSends = noScene
+            ? "10281 empty at the end only (scene mode 0; scene mode 1 is not sent: the poses alone start host render, at the "
+                + "glasses' own display rate)"
+            : "10281 = 1 then empty (scene mode, empty first if it may have been left on; before the record and poses, and "
+                + "once more empty then 1 if host render comes up at 60 Hz)"
         AppLog.line("host render test: start: 3D side by side 3840x1080, \(Int(HostRenderTestPlan.runS)) s of host render. Sends: "
                     + "reads 10273 (3D), 10404 (Spatial Anchor), 10277 (Ultrawide), 10397 and 10400 (the glasses' picture size and "
                     + "distance), 10396/10397 where the settings read the size; sets 10274 = 1 (3D, only if not in it), 10280 = 1 then "
-                    + "empty (the glasses' log), 10281 = 1 then empty (scene mode, empty first if it may have been left on; before the record "
-                    + "and poses with \"Scene mode before the poses\"; with "
-                    + "\"Re-enter for 90 Hz\", once more empty then 1 if host render comes up at 60 Hz); reads 10078 (the display mode, "
+                    + "empty (the glasses' log), \(sceneSends); reads 10078 (the display mode, "
                     + "read only); "
                     + "LSR (205 in device message 11000) and the head's poses (11000) on the poses' connection. Other settings "
                     + "changes are held until scene mode 0 has gone out")
@@ -360,9 +380,18 @@ final class HostRenderTest: ObservableObject {
             return
         }
         guard healthy() else { return }
+        if noScene, age.sceneHeld == true {
+            // An earlier run's scene mode 1 may still be set (its closing 0 went unanswered on this same link): the
+            // glasses would come up at 90 Hz. The run stops here; its end sends scene mode 0, as for any run that may
+            // have left scene mode 1 on.
+            sceneMayBeOn = true
+            stopWhy = "scene mode 1 may still be on from an earlier run, so the glasses would not keep their own display rate; "
+                + "scene mode 0 goes out now: run the test again, and if this repeats, unplug the glasses and plug them in again"
+            return
+        }
         let wait = HostRenderTestPlan.guardWaitS(linkOpenS: open)
         if wait > 0 {
-            AppLog.line(String(format: "host render test: iOS can't read the glasses' uptime; scene mode 1 waits until the control link has been open %.0f s (open %.1f s, %.1f s more), as Android's guard waits for glasses up %.0f s",
+            AppLog.line(String(format: "host render test: iOS can't read the glasses' uptime; \(noScene ? "the poses wait" : "scene mode 1 waits") until the control link has been open %.0f s (open %.1f s, %.1f s more), as Android's guard waits for glasses up %.0f s",
                                HostRenderTestPlan.minUpS, open, wait, HostRenderTestPlan.minUpS))
             guard await watch(wait, { left in String(format: L("Waiting for the glasses to settle: %ld s"), Int(left.rounded(.up))) }) else { return }
         } else {
@@ -372,8 +401,13 @@ final class HostRenderTest: ObservableObject {
         // 5. The record and the poses, and scene mode 1 and LSR: scene mode 1 first ("Scene mode before the poses"), so
         // the glasses know a host is in charge when the poses start host render and pick their host display rate (90 Hz)
         // then; else after them, as xreal-spatial-desk's hostrender.py.
-        let sceneFirst = timing.sceneFirst
+        // Build 23, "the glasses' own rate": scene mode 1 not sent at all. The poses alone start host render, and with
+        // no scene mode set the glasses keep their own display rate at every entry, also after a drop.
+        let sceneFirst = timing.sceneFirst && !noScene
         let recordsAt = ProcessInfo.processInfo.systemUptime
+        if noScene {
+            AppLog.line("host render test: scene mode 1 not sent: the poses alone start host render, at the glasses' own display rate")
+        }
         if sceneFirst {
             AppLog.line("host render test: scene mode 1 before the record and the poses")
             guard await sceneOne(beforeRecord: true) else { return }
@@ -399,7 +433,7 @@ final class HostRenderTest: ObservableObject {
             stopWhy = "the head's poses are not reaching the glasses, so the record's named tracker would have none"
             return
         }
-        if !sceneFirst {
+        if !sceneFirst && !noScene {
             guard await sceneOne(beforeRecord: false) else { return }
         }
         guard healthy() else { return }
@@ -407,7 +441,9 @@ final class HostRenderTest: ObservableObject {
         AppLog.line("host render test: glasses mode LSR (205) \(lsr ? "sent again" : "not sent (the poses' connection is not up)") on the poses' connection")
         // From when the record went up (or scene mode 1 before it): the glasses enter host render as soon as the poses
         // reach them, and log the display rate then.
-        guard await reenterFor90(since: recordsAt) else { return }
+        if !noScene {
+            guard await reenterFor90(since: recordsAt) else { return }
+        }
 
         // 6. Hold it.
         let holdStart = ProcessInfo.processInfo.systemUptime
@@ -884,12 +920,19 @@ final class HostRenderTest: ObservableObject {
         // The full record back on screen (the next frames) before scene mode 0, as host render has always been left.
         try? await Task.sleep(nanoseconds: 100_000_000)
         // Scene mode 0 first, with the record still drawn, as xreal-spatial-desk and Android leave host render; the settings
-        // thread sends it only if scene mode 1 may have been taken, then turns the glasses' log off.
-        let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries), timeoutS: 30)
+        // thread sends it only if scene mode 1 may have been taken or the poses alone ran host render on this control
+        // link, then turns the glasses' log off.
+        // With scene mode 1 never sent the poses alone started host render: scene mode 0 goes out all the same.
+        let off = await GlassesControl.shared.testStep(.sceneOff(tries: HostRenderTestPlan.sceneOffTries,
+                                                                 posesOnLink: streaming && !sceneAsked ? links : nil), timeoutS: 30)
+        let posesOnly = "scene mode 1 was never sent, and the glasses leave host render when the record and the poses stop"
         if let off, let r = off.result {
             AppLog.line("host render test: scene mode 0 answered, result \(r)")
         } else if off != nil {
-            AppLog.line("host render test: scene mode 0: " + (sceneAsked ? "not answered or not sent; the next control link turns it off if needed" : "not needed"))
+            AppLog.line("host render test: scene mode 0: " + (sceneAsked || sceneMayBeOn ? "not answered or not sent; the next control link turns it off if needed"
+                : streaming ? "not answered or not sent; \(posesOnly)" : "not needed"))
+        } else if !sceneAsked && !sceneMayBeOn && streaming {
+            AppLog.line("host render test: scene mode 0: no answer from the settings thread; \(posesOnly)")
         } else {
             AppLog.line("host render test: scene mode 0: no answer from the settings thread; the next control link turns it off if needed")
         }
@@ -904,6 +947,7 @@ final class HostRenderTest: ObservableObject {
         HostRenderLink.shared.stop()
         // The pose stream back as it always was, for "Glasses hold the Space".
         HostRenderLink.shared.setOptions(.baseline)
+        let streamed = streaming
         streaming = false
         GlassesNetLog.shared.watch(nil)
         for o in observers { NotificationCenter.default.removeObserver(o) }
@@ -913,14 +957,15 @@ final class HostRenderTest: ObservableObject {
         AppLog.line("host render test: 3D side by side \(confirmed3D ? "was confirmed (10273 read 1)" : "was not confirmed"); the glasses are "
                     + "left in whatever mode they are in now (screen \(screenText())), no 2D asked; only scene mode and the glasses' log "
                     + "were put back, and the settings jobs held during the test now run")
-        let summary = HostRenderTestPlan.summary(seen, sceneAnswer: sceneAnswer, sceneSent: sceneAsked, confirmed3D: confirmed3D, why: why)
+        let summary = HostRenderTestPlan.summary(seen, sceneAnswer: sceneAnswer, sceneSent: sceneAsked, confirmed3D: confirmed3D, why: why,
+                                                 noSceneMode: noScene)
         AppLog.line("host render test: done: \(summary)")
         if checkedRecords > 0 {
             AppLog.line("host render test: encoder self-check (our bytes and image, not what leaves the phone): \(checkedRecords) records, "
                         + (badRecords == 0 ? "all exactly as encoded" : "\(badRecords) NOT as encoded"))
         }
         let result: String
-        if !sceneAsked && !seen.scene1 {
+        if !sceneAsked && !streamed && !seen.scene1 {
             result = L("Host render was not tried.")
         } else if seen.held {
             result = L("The glasses took host render in 3D (scene 1, tracker 100).")

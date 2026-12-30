@@ -125,6 +125,11 @@ public enum PoseTiming {
         /// The host render test only: scene mode 1 before the record and the poses (they start host render), so the
         /// glasses pick their host display rate (90 Hz) when it starts; else after them, as xreal-spatial-desk.
         public var sceneFirst = true
+        /// The host render test only (build 23): scene mode 1 (10281 = 1) is never sent. The poses alone start host
+        /// render, and the glasses keep their own display rate under it (60 Hz, 120 Hz in Anchor) at every entry, also
+        /// after a drop: with scene mode 1 set they come back from every drop at 90 Hz, where frames drawn per frame
+        /// flash. [sceneFirst] and [reenterFor90] then do nothing. Scene mode 0 still goes out at the end.
+        public var noSceneMode = false
         /// The host render test only: which of the record's fields change each frame (RecordVaries). .frameOnly applies
         /// to fixed frames, the others to frames drawn per frame.
         public var recordVaries = RecordVaries.all
@@ -135,7 +140,7 @@ public enum PoseTiming {
         public init(leadMs: Int = 0, velocity: Velocity = .off, bias: Bool = false, steady: Bool = false,
                     rateWindowMs: Int = 0, fadeTinyTurns: Bool = false, perFrame: Bool = false, frameInfo: Bool = false,
                     framePose: FramePose = .newest, reenterFor90: Bool = true, sceneFirst: Bool = true,
-                    recordVaries: RecordVaries = .all, smallRecordBothEyes: Bool = false) {
+                    noSceneMode: Bool = false, recordVaries: RecordVaries = .all, smallRecordBothEyes: Bool = false) {
             self.leadMs = leadMs
             self.velocity = velocity
             self.bias = bias
@@ -147,6 +152,7 @@ public enum PoseTiming {
             self.framePose = framePose
             self.reenterFor90 = reenterFor90
             self.sceneFirst = sceneFirst
+            self.noSceneMode = noSceneMode
             self.recordVaries = recordVaries
             self.smallRecordBothEyes = smallRecordBothEyes
         }
@@ -166,8 +172,9 @@ public enum PoseTiming {
             "lead \(leadMs) ms, rate \(rateWindowMs > 0 ? "fitted over \(rateWindowMs) ms" : "the sample's gyro")"
                 + "\(fadeTinyTurns ? ", tiny turns faded" : ""), velocity \(velocity), bias \(bias ? "on" : "off"), "
                 + "\(steady ? "steady 1 kHz" : "bursts"), frames \(perFrame ? "per frame (\(framePose))" : "fixed"), "
-                + "details \(frameInfo ? "over the network" : "in the picture"), re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), "
-                + "scene mode \(sceneFirst ? "before" : "after") the poses"
+                + "details \(frameInfo ? "over the network" : "in the picture"), "
+                + (noSceneMode ? "scene mode 1 not sent (the glasses' own display rate)"
+                    : "re-enter for 90 Hz \(reenterFor90 ? "on" : "off"), scene mode \(sceneFirst ? "before" : "after") the poses")
                 + (frameInfo ? ", small record on \(smallRecordBothEyes ? "both eyes" : "the left eye only")"
                     : ", record varies: " + (recordVaries.inForce(perFrame: perFrame).map { "\($0)" } ?? "nothing (the fixed record)"))
         }

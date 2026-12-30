@@ -114,7 +114,7 @@ struct SettingsView: View {
                 CardDivider()
                 // A diagnostic (HostRenderTest): one press tries host render in 3D side by side and logs what the glasses say.
                 RowButton(symbol: "testtube.2",
-                          title: hostRenderTest.running ? L("Stop the host render test") : L("Host render test (3D, 60 s)")) {
+                          title: hostRenderTest.running ? L("Stop the host render test") : L("Host render test (3D, 3 min)")) {
                     hostRenderTest.press()
                 }
                 if !hostRenderTest.status.isEmpty {
@@ -198,10 +198,16 @@ struct SettingsView: View {
                 Text(L("Predicted")).tag(PoseTiming.FramePose.predicted)
             }
             .pickerStyle(.segmented)
-            Toggle(L("Re-enter for 90 Hz"), isOn: Binding(get: { t.reenterFor90 }, set: { v in edit { $0.reenterFor90 = v } }))
-                .tint(Theme.accent).foregroundStyle(Theme.ink)
-            Toggle(L("Scene mode before the poses"), isOn: Binding(get: { t.sceneFirst }, set: { v in edit { $0.sceneFirst = v } }))
-                .tint(Theme.accent).foregroundStyle(Theme.ink)
+            // Build 23: the glasses' own rate (scene mode 1 not sent), or 90 Hz from the start (scene mode 1 before the
+            // poses, with the re-entry for 90 Hz as before). Read when a run starts, so not changed during one.
+            Picker(L("Glasses display rate"), selection: Binding(get: { t.noSceneMode }, set: { v in
+                edit { $0.noSceneMode = v; if !v { $0.sceneFirst = true; $0.reenterFor90 = true } }
+            })) {
+                Text(L("Their own (60, or 120 in Anchor)")).tag(true)
+                Text(L("90 Hz")).tag(false)
+            }
+            .pickerStyle(.segmented)
+            .disabled(hostRenderTest.running)
         }
         .padding(.vertical, 6)
     }
