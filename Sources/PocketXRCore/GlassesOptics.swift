@@ -77,4 +77,59 @@ public enum GlassesOptics {
         if height <= 0 { return false }
         return Double(width) / Double(height) >= sbsMinAspect
     }
+
+    // MARK: Build 39: the glasses' own picture in their normal (monitor) mode, a model to be checked
+
+    /// The displays' fx when the factory calibration hasn't been read: the mean of a 1S's two (2486.95 and 2482.02,
+    /// docs/HOST-RENDER.md).
+    public static let monitorFallbackFx = 2484.485
+    /// The model's reference screen: 154 inches across the diagonal of a 16:9 picture, at monitorReferenceDistance.
+    public static let monitorReferenceInches = 154.0
+    public static let monitorReferenceDistance = 4.0
+    /// One display's width, pixels.
+    public static let monitorPanelWidth = 1920.0
+
+    /// What the model gives for the glasses' virtual screen (their compositor's "quad"), metres at the distance asked.
+    public struct MonitorQuad: Equatable, Sendable {
+        /// One eye's picture.
+        public var eyeWidth: Double
+        public var height: Double
+        /// The width as the glasses' status line gave it in normal mode: both eyes for a side by side picture, the one
+        /// picture in 2D. (Under host render the 1S gave one eye's width for a side by side picture.)
+        public var quadWidth: Double
+        /// Each eye's vertical field of view, degrees.
+        public var fovYDeg: Double
+    }
+
+    /// Build 39, a model of the glasses' own picture in normal (monitor) mode, from the user's reverse engineering and
+    /// not confirmed (docs/FIELD-OF-VIEW.md): the widest picture is one display's width at the displays' focal length
+    /// (W0 = D 1920 / fx), the tallest a 154 inch 16:9 screen's height at 4 m, scaled with the distance
+    /// (H0 = 154 0.0254 / sqrt(1 + (16/9)^2) D / 4); a picture of aspect A (one eye's width over its height) is fitted
+    /// inside both, then scaled by [scale] (the glasses' fov factor: H = s min(H0, W0 / A), each eye A H wide). It
+    /// fits three status lines a 1S logged: 2D 1840x1152 at 0.95 gave 2.91 x 1.82, 3D 3840x1080 at 0.95 gave
+    /// 5.87 x 1.65 (both eyes), host render 3840x1078 at 1.00 gave 3.09 x 1.74 (one eye), all at 4 m.
+    /// The field of view check logs it beside what the glasses say; nothing the app draws uses it yet. nil for a
+    /// picture, scale, distance or fx that is no number above 0.
+    public static func monitorQuad(srcWidth: Int, srcHeight: Int, sideBySide: Bool, scale: Double, distance: Double,
+                                   fx: Double) -> MonitorQuad? {
+        guard srcWidth > 0, srcHeight > 0, scale.isFinite, scale > 0, distance.isFinite, distance > 0, fx.isFinite, fx > 0 else {
+            return nil
+        }
+        let eyePixels = Double(srcWidth) / (sideBySide ? 2 : 1)
+        let aspect = eyePixels / Double(srcHeight)
+        let widest = distance * monitorPanelWidth / fx
+        let tallest = monitorReferenceInches * 0.0254 / (1 + (16.0 / 9) * (16.0 / 9)).squareRoot() * distance / monitorReferenceDistance
+        let height = scale * min(tallest, widest / aspect)
+        let eyeWidth = aspect * height
+        return MonitorQuad(eyeWidth: eyeWidth, height: height, quadWidth: eyeWidth * (sideBySide ? 2 : 1),
+                           fovYDeg: fovYDeg(height: height, distance: distance) ?? 0)
+    }
+
+    /// The vertical angle a picture [height] tall takes at [distance] (metres; its sign ignored, the glasses give the
+    /// picture's place at z -4.00), degrees: 2 atan(h / 2|d|). nil for no number, or none above 0.
+    public static func fovYDeg(height: Double, distance: Double) -> Double? {
+        let d = abs(distance)
+        guard height.isFinite, height > 0, d.isFinite, d > 0 else { return nil }
+        return 2 * atan(height / (2 * d)) * 180 / Double.pi
+    }
 }

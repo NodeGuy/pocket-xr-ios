@@ -124,6 +124,26 @@ final class GlassesControl {
 
     /// Puts the glasses' settings right again (after PC VR asks for 3D or ends).
     func apply() { control?.apply() }
+
+    // MARK: Build 39: the field of view check (FovCheck)
+
+    /// The check is starting: the glasses' own picture is read every few seconds (SettingsControl.beginFovCheck). Its
+    /// run number, nil with no control link.
+    func beginFovCheck() -> Int? { control?.beginFovCheck() }
+    /// The check has ended: no more reads, and an "on" for its log still queued sends nothing.
+    func endFovCheck() { control?.endFovCheck() }
+
+    /// The check's glasses' log on (for control link number [link], check run [run]) or off, on the settings thread in
+    /// turn with everything else; waits up to [timeoutS] for whether it was done. nil with no control link or no answer
+    /// in time (the job may still run later).
+    func fovCheckLog(on: Bool, link: Int, run: Int, timeoutS: Double) async -> Bool? {
+        guard let c = control else { return nil }
+        return await withCheckedContinuation { (k: CheckedContinuation<Bool?, Never>) in
+            let once = ResumeOnce(k)
+            c.fovCheckLog(on: on, link: link, run: run) { ok in once.resume(ok) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeoutS) { once.resume(nil) }
+        }
+    }
 }
 
 /// Whether the Space wants the glasses in 3D side by side (read on the glasses' settings thread).

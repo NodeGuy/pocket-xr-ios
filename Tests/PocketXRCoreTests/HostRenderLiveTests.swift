@@ -32,6 +32,7 @@ final class HostRenderLiveTests: XCTestCase {
         }
         XCTAssertEqual(blocked { $0.switchOn = false }, .switchOff)
         XCTAssertEqual(blocked { $0.testRunning = true }, .testRunning)
+        XCTAssertEqual(blocked { $0.fovCheck = true }, .fovCheck, "build 39: the field of view check")
         XCTAssertEqual(blocked { $0.foreground = false }, .background)
         XCTAssertEqual(blocked { $0.oneFamily = false }, .notOne)
         XCTAssertEqual(blocked { $0.desktop = true }, .desktop)
@@ -332,7 +333,7 @@ final class HostRenderLiveTests: XCTestCase {
         XCTAssertEqual(Plan.status(.not3D(width: 1920, height: 1080, picked: false)).text, "Waiting for 3D side by side (3840x1080)")
         XCTAssertEqual(Plan.status(.not3D(width: 1920, height: 1080, picked: true)).text,
                        "Waiting for 3D side by side: set Screen size to Automatic")
-        let all: [Plan.Block] = [.switchOff, .testRunning, .background, .notOne, .desktop, .steady, .pcVr, .smoothFollow,
+        let all: [Plan.Block] = [.switchOff, .testRunning, .fovCheck, .background, .notOne, .desktop, .steady, .pcVr, .smoothFollow,
                                  .headTrackingOff, .noScreen, .noLink, .noSensor, .ultrawide, .follow,
                                  .not3D(width: 0, height: 0, picked: false)]
         for b in all where b != .switchOff {

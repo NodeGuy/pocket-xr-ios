@@ -13,6 +13,9 @@ import Foundation
 /// - [displayLeft], [displayRight]: `display.target_q_left_display` and `target_q_right_display`, the displays'
 ///   orientation in the IMU's frame (when `display.target_type` is "IMU"), as given: x, y, z, w. Logged only: what
 ///   the glasses' warp does with them under host render is not known.
+/// - [displayFx]: build 39, the mean of `display.k_left_display[0]` and `k_right_display[0]` (the displays' focal
+///   length across, pixels; one alone if only one is there), for the field of view check's model of the glasses' own
+///   picture (GlassesOptics.monitorQuad). Nothing the app draws depends on it.
 /// - [lines]: the IMU's and the displays' small values as they are, for the log, so a report shows what else there
 ///   is (an accelerometer matrix, offsets). The serial is left out.
 public struct FactoryCalibration: Equatable, Sendable {
@@ -21,6 +24,8 @@ public struct FactoryCalibration: Equatable, Sendable {
     public var displayRight: [Double]?
     public var targetType: String?
     public var lines: [String]
+    /// Build 39: the displays' focal length across, pixels (see the type's comment); nil when not given or not believable.
+    public var displayFx: Double? = nil
 
     /// Whether it has anything this app can use: a gyro matrix or a display's orientation.
     public var hasParts: Bool { gyroMatrix != nil || displayLeft != nil || displayRight != nil }
@@ -39,6 +44,10 @@ public struct FactoryCalibration: Equatable, Sendable {
         let left: [Double]? = unit(numbers(display?["target_q_left_display"]))
         let right: [Double]? = unit(numbers(display?["target_q_right_display"]))
         let type: String? = display?["target_type"] as? String
+        let fxLeft: Double? = focal(display?["k_left_display"])
+        let fxRight: Double? = focal(display?["k_right_display"])
+        let fxs: [Double] = [fxLeft, fxRight].compactMap { $0 }
+        let fx: Double? = fxs.isEmpty ? nil : fxs.reduce(0, +) / Double(fxs.count)
 
         var lines = [String]()
         let version: String = (root["glasses_version"] as? NSNumber).map { "\($0)" } ?? "?"
@@ -69,8 +78,22 @@ public struct FactoryCalibration: Equatable, Sendable {
             lines.append(String(format: "the two displays are %.2f deg apart", apart))
         }
         if left == nil && right == nil { lines.append("no display orientation (display.target_q_left_display, target_q_right_display)") }
+        if let fx {
+            func show(_ v: Double?) -> String { v.map { String(format: "%.2f", $0) } ?? "not given" }
+            lines.append("the displays' fx (k_left_display[0], k_right_display[0]): \(show(fxLeft)), \(show(fxRight)); "
+                         + String(format: "%.2f used by the field of view check", fx))
+        }
         return FactoryCalibration(gyroMatrix: matrix.flatMap { $0.count == 9 ? $0 : nil }, displayLeft: left, displayRight: right,
-                                  targetType: type, lines: lines)
+                                  targetType: type, lines: lines, displayFx: fx)
+    }
+
+    /// The believable range of a display's fx, pixels (a 1S's are about 2484 on 1920 x 1200).
+    static let fxRange = 500.0...20000.0
+
+    /// The first number of a display's intrinsics list (`k_left_display`: fx, fy, cx, cy), if believable.
+    static func focal(_ v: Any?) -> Double? {
+        guard let k = numbers(v), let fx = k.first, fxRange.contains(fx) else { return nil }
+        return fx
     }
 
     /// The calibration in an answer to 10015: the JSON is the response's field 2, which the framer hands on as text.

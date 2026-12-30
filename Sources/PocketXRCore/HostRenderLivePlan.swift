@@ -8,7 +8,7 @@ import Foundation
 /// when they are back, with no time limit: the switch on; glasses of the One family with their control link open and
 /// their head tracking stream up; their screen connected at 3840x1080 side by side (not Ultrawide, also 3840x1080 but
 /// one canvas); the Space head tracked in the room (head tracking on, not Smooth Follow, Desktop, Steady or PC VR);
-/// the app in front; the host render test not running. Build 35: no wait for the control link's age (the test's 30 s,
+/// the app in front; the host render test not running (build 39: nor the field of view check). Build 35: no wait for the control link's age (the test's 30 s,
 /// Android's guard against scene mode 1 reaching glasses up under 30 s, which reset an Aura once; this never sends scene
 /// mode 1).
 ///
@@ -35,6 +35,8 @@ public enum HostRenderLivePlan {
     public struct Conditions: Equatable, Sendable {
         public var switchOn = false
         public var testRunning = false
+        /// Build 39: the field of view check runs (it has the glasses' log on, and reads the glasses' own picture).
+        public var fovCheck = false
         public var foreground = true
         /// The glasses picked are of the One family and the control link was started for them.
         public var oneFamily = false
@@ -66,6 +68,9 @@ public enum HostRenderLivePlan {
     public enum Block: Equatable, Sendable {
         case switchOff
         case testRunning
+        /// Build 39: the field of view check runs: it needs the glasses' own picture (their normal mode, not host
+        /// render) and has their log on; host render starts again by itself after it.
+        case fovCheck
         case background
         case notOne
         case desktop
@@ -90,6 +95,7 @@ public enum HostRenderLivePlan {
             switch self {
             case .switchOff: return "the switch is off"
             case .testRunning: return "the host render test runs"
+            case .fovCheck: return "the field of view check runs"
             case .background: return "Pocket XR went to the background"
             case .notOne: return "the glasses are not of the XREAL One family"
             case .desktop: return "Desktop mode is on"
@@ -112,6 +118,7 @@ public enum HostRenderLivePlan {
     public static func block(_ c: Conditions) -> Block? {
         if !c.switchOn { return .switchOff }
         if c.testRunning { return .testRunning }
+        if c.fovCheck { return .fovCheck }
         if !c.foreground { return .background }
         if !c.oneFamily { return .notOne }
         if c.desktop { return .desktop }
@@ -330,6 +337,7 @@ public enum HostRenderLivePlan {
         switch b {
         case .switchOff: return .none
         case .testRunning: return Status("Off while the host render test runs")
+        case .fovCheck: return Status("Paused for the field of view check")
         case .background: return Status("Off while Pocket XR is in the background")
         case .notOne: return Status("Only with XREAL One family glasses")
         case .desktop: return Status("Off while Desktop mode is on")

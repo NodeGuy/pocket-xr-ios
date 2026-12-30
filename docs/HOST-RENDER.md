@@ -124,6 +124,10 @@ setting's key is kept, so the choice carries over). The test stays, for diagnost
   for a 1S (4 % out). Since build 38 the tilt hold and gentle pull are on in every mode (normal mode, Steady, PC VR
   and host render all draw from the one fusion), as the gyro's offset from real stillness (build 33) already was; the
   host render test's Tilt pickers can still turn them off for its run, and its end puts them back on.
+- Normal mode's field of view: build 39 adds a "Field of view check (60 s)" under the host render test, which logs the
+  glasses' own virtual screen (their compositor's `quad`) while the wearer changes its size and distance in their
+  menu, beside a model of it (23.3 degrees tall in 3D at fov 0.95, against the 25.8 the app draws); it reads the menu's
+  diagonal (10425) and its range (10424), new reads, and changes nothing drawn. See docs/FIELD-OF-VIEW.md.
 - Anchor is set by hand, in the live mode too (it is only read). (The test can no longer ask for Frame Rate Boost; it
   only sets it off if a run of builds 27 to 30 left it on.)
 

@@ -106,6 +106,7 @@ final class GlassesSceneDelegate: UIResponder, UIWindowSceneDelegate {
         AppLog.line("glasses: external display gone")
         HostRenderLive.shared.screenGone()
         HostRenderTest.shared.screenGone()
+        FovCheck.shared.screenGone()
         AppModel.shared.display = DisplayInfo()
         Self.screen = nil
         if Self.glassesWindow === window { Self.glassesWindow = nil }

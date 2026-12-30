@@ -18,6 +18,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         _ = SpaceController.shared
         // "Glasses hold the Space": watches its conditions from now on, and runs host render whenever they hold.
         HostRenderLive.shared.setUp()
+        // Build 39: the field of view check's button state and ticks (Settings, under the host render test).
+        FovCheck.shared.setUp()
         MouseInput.shared.start()
         SelfTest.runIfAsked()
         SpaceSelfTest.runIfAsked()

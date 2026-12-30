@@ -109,6 +109,8 @@ final class HostRenderLive: ObservableObject {
         var c = HostRenderLivePlan.Conditions()
         c.switchOn = space.tracking.hostRender
         c.testRunning = HostRenderTest.shared.running
+        // Build 39: paused while the field of view check runs (it needs the glasses' own picture, and has their log).
+        c.fovCheck = FovCheck.shared.running
         c.foreground = foreground
         c.oneFamily = probe.axesOne
         // The control link, started for the One family (it starts again as the One when the glasses picked change).

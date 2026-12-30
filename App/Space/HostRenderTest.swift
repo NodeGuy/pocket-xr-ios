@@ -178,6 +178,8 @@ final class HostRenderTest: ObservableObject {
         if space.steady { return "Steady mode is on" }
         if space.desktop { return "Desktop mode is on" }
         if PcVrSession.shared.active { return "PC VR is running" }
+        // Build 39: the field of view check has the glasses' log on, and wants their own picture.
+        if FovCheck.shared.running { return "the field of view check is running" }
         return nil
     }
 

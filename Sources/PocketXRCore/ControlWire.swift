@@ -8,7 +8,8 @@ import Foundation
 /// field 2 = the value; field 3 = a second value).
 ///
 /// Only commands Pocket XR has proven on the Aura (or, for host render, xreal-spatial-desk on a 1S) are here, and `sendable` refuses anything else.
-/// Never 10079 (EDID), never 10325 to 10328 (firmware update), never a guessed id.
+/// Never 10079 (EDID), never 10325 to 10328 (firmware update), never a guessed id. Build 39 adds two reads named by
+/// XREAL's own Android library and not yet seen answered (diagonalInchesGet, diagonalRangeGet): empty requests only.
 public enum ControlWire {
     public static let host = "169.254.2.1"
     public static let port: UInt16 = 52999
@@ -49,11 +50,21 @@ public enum ControlWire {
     /// a higher display rate bought with half the rows. The test reads it and sets it only as SettingsControl's
     /// TestStep.boost says.
     public static let boostGet = 10352, boostSet = 10353
+    /// Build 39, read only: the glasses' virtual screen diagonal in inches, as their own menu shows it (146", 154"...),
+    /// 0x28B9. XREAL's ControlGlasses Android library names it NRSpaceScreenGetDiagonalInches (read from that library by
+    /// the user's own analysis; not seen in any capture). An empty request; the answer's field 2 is a float (fixed32).
+    /// Read when a One family control link opens and during the field of view check, to find how the menu's size maps
+    /// to the picture the glasses show (docs/FIELD-OF-VIEW.md). Never sent with a value.
+    public static let diagonalInchesGet = 10425
+    /// Build 39, read only: the range the menu's diagonal can take, in inches, 0x28B8 (NRSpaceScreenGetDiagonalRangeInches
+    /// in the same library). An empty request; the answer's field 2 is the smallest, field 3 the largest, both floats.
+    /// Read when a One family control link opens. Never sent with a value.
+    public static let diagonalRangeGet = 10424
 
     public static let sendable: Set<Int> = [
         heartbeat, stereoGet, stereoSet, ultrawideGet, ultrawideSet, sizeRange, sizeGet, sizeSet,
         anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode, netLog, distanceGet,
-        displayModeGet, boostGet, boostSet, calibrationGet,
+        displayModeGet, boostGet, boostSet, calibrationGet, diagonalInchesGet, diagonalRangeGet,
     ]
     public static let forbidden: Set<Int> = [10079, 10325, 10326, 10327, 10328]
     public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog, boostSet]

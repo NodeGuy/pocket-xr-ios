@@ -23,6 +23,7 @@ struct SettingsView: View {
     @ObservedObject var space = SpaceController.shared
     @ObservedObject var hostRenderTest = HostRenderTest.shared
     @ObservedObject var hostRenderLive = HostRenderLive.shared
+    @ObservedObject var fovCheck = FovCheck.shared
     @Environment(\.dismiss) private var dismiss
     @State private var exporting: JSONFile?
     @State private var exportName = ""
@@ -138,6 +139,7 @@ struct SettingsView: View {
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.bottom, 4)
                 }
+                fovCheckRows
                 hostRenderTimingRows
             }
             .themedCard(padding: 14)
@@ -160,6 +162,36 @@ struct SettingsView: View {
                 }
             }
             .themedCard(padding: 14)
+        }
+    }
+
+    /// Developer, build 39: the field of view check (FovCheck), 60 s of the glasses' own picture logged while the wearer
+    /// changes its size and distance in their menu. Pressed again, it stops. Only on the One family with the control
+    /// link up, and not while the host render test or host render itself runs (the line under it says why).
+    private var fovCheckRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CardDivider()
+            RowButton(symbol: "ruler",
+                      title: fovCheck.running ? L("Stop the field of view check") : L("Field of view check (60 s)")) {
+                fovCheck.press()
+            }
+            .disabled(!fovCheck.running && fovCheck.unavailable != nil)
+            Text(L("Change the picture size and distance in the glasses' menu during it, in 2D and 3D; then send the report"))
+                .font(.footnote).foregroundStyle(Theme.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+            if !fovCheck.running, let why = fovCheck.unavailable {
+                Text(why)
+                    .font(.footnote).foregroundStyle(Theme.ink3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+            }
+            if !fovCheck.status.isEmpty {
+                Text(fovCheck.status)
+                    .font(.footnote).foregroundStyle(Theme.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+            }
         }
     }
 

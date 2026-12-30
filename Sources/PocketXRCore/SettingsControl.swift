@@ -42,7 +42,30 @@ public final class SettingsControl: @unchecked Sendable {
         /// while "Glasses hold the Space" is on. Build 36: it is the menu's Anchor (build 35 on the 1S): 0 Anchor on, 1
         /// off (Follow). nil until answered with result 0 on this link (a refusal or no answer is not 0).
         public var oneSpaceMode: Int?
+        /// Build 39, read only, the One family: the glasses' own picture as their menu sets it, read once on each link
+        /// (once what the new link queued has run) and every few seconds during the field of view check (FovCheckPlan): the menu's diagonal in inches (10425)
+        /// and its range (10424), the size factor (10397) and the distance in metres (10400). Each nil until a plain
+        /// answer on this link (plainFloat, plainRange), when refused, on a new link and with no link. Nothing the app
+        /// draws uses them yet; sizeFactor above stays Steady mode's own.
+        public var oneDiagonalInches: Double?
+        public var oneDiagonalMin: Double?
+        public var oneDiagonalMax: Double?
+        public var oneSize: Double?
+        public var oneDistance: Double?
         public init() {}
+
+        /// Build 39: the glasses' own picture, as not known (a new link, or none).
+        mutating func forgetPicture() {
+            oneDiagonalInches = nil
+            oneDiagonalMin = nil
+            oneDiagonalMax = nil
+            oneSize = nil
+            oneDistance = nil
+        }
+
+        var pictureKnown: Bool {
+            oneDiagonalInches != nil || oneDiagonalMin != nil || oneDiagonalMax != nil || oneSize != nil || oneDistance != nil
+        }
     }
 
     static let setGapS = 3.0
@@ -70,6 +93,9 @@ public final class SettingsControl: @unchecked Sendable {
         /// lost while the host render test had sent it.
         case apply, restore(() -> Void), steady(Bool), recentre, sceneOff
         case test(TestStep, Int, @Sendable (TestAnswer) -> Void)
+        /// Build 39: the field of view check's glasses' log on (for control link number link, in check run run) or off,
+        /// and whether it was done.
+        case fovLog(on: Bool, link: Int, run: Int, done: @Sendable (Bool) -> Void)
 
         /// What a job held during host render is, for the log.
         var held: String {
@@ -80,6 +106,7 @@ public final class SettingsControl: @unchecked Sendable {
             case .restore: return "the glasses put back for a quit"
             case .sceneOff: return "scene mode 0"
             case .test: return "a host render step"
+            case .fovLog(let on, _, _, _): return "the field of view check's log \(on ? "on" : "off")"
             }
         }
     }
@@ -263,6 +290,19 @@ public final class SettingsControl: @unchecked Sendable {
     /// 10404 and 10421 as last logged (settings thread), so each change is logged once.
     private var anchorSaid: Int?
     private var spaceModeSaid: Int?
+    /// Build 39: the field of view check runs (jobsLock; beginFovCheck, endFovCheck): the glasses' own picture is read
+    /// every FovCheckPlan.readEveryS (readForFovCheck), and its log may be turned on for run [fovRun] only.
+    private var fovWatching = false
+    private var fovRun = 0
+    /// When the check's reads last ended, and for which run (settings thread): a new run reads at once.
+    private var lastFovReadAt = Date.distantPast
+    private var fovReadRun = 0
+    /// Build 39 (settings thread): the check's reads given up on this link, refused or twice unanswered, so a pair that
+    /// doesn't know one isn't asked every 3 s (each unanswered read waits 3 s), and how often each went unanswered.
+    private var fovGaveUp = Set<Int>()
+    private var fovSilent = [Int: Int]()
+    /// Build 39 (settings thread): the control link (State.linksOpened) the glasses' own picture was last read on.
+    private var pictureReadOnLink = 0
     /// The app has the test's record on the glasses' screen now (jobsLock): scene mode 1 needs it.
     private var testRecordShown = false
     /// A 0 with no answer was already counted on this link.
@@ -283,14 +323,7 @@ public final class SettingsControl: @unchecked Sendable {
         // Host render is for the One family only: an Aura is never sent scene mode, on or off.
         guard glasses.family == .one, let l = link, !l.closed else { return }
         // Scene mode 0 first, as xreal-spatial-desk, then the glasses' log off.
-        defer {
-            if netLogOn {
-                let a: ControlWire.Answer? = (try? l.request("net log off") { try ControlWire.netLogFrame($0, on: false) }) ?? nil
-                if a != nil { Self.netLogLeftOn = false }
-                netLogOn = false
-                GlassesNetLog.shared.stop()
-            }
-        }
+        defer { netLogStop(l) }
         guard sceneSent || Self.sceneLeftOn else { return }
         if sceneRequest(l, false) != nil {
             sceneOffUnanswered = 0
@@ -312,13 +345,21 @@ public final class SettingsControl: @unchecked Sendable {
         stopped = true
         // The thread ends without running what is queued: the host render test's steps are answered now, unsent.
         var unanswered = [@Sendable (TestAnswer) -> Void]()
-        for j in jobs { if case .test(_, _, let done) = j { unanswered.append(done) } }
+        var fovUnanswered = [@Sendable (Bool) -> Void]()
+        for j in jobs {
+            if case .test(_, _, let done) = j { unanswered.append(done) }
+            if case .fovLog(_, _, _, let done) = j { fovUnanswered.append(done) }
+        }
         jobs.removeAll(where: { (j: Job) -> Bool in
-            if case .test = j { return true }
-            return false
+            switch j {
+            case .test, .fovLog: return true
+            default: return false
+            }
         })
+        fovWatching = false
         jobsLock.unlock()
         for done in unanswered { done(TestAnswer(ok: false)) }
+        for done in fovUnanswered { done(false) }
         // The link goes without the off path (a switch of glasses model): at least the phone stops listening.
         GlassesNetLog.shared.stop()
         link?.close()
@@ -338,9 +379,11 @@ public final class SettingsControl: @unchecked Sendable {
         // While host render is live (the test, or "Glasses hold the Space") only its own steps, a quit's restore and
         // scene mode 0 run; the rest (3D or 2D, Steady mode, Ultrawide) is held, in order, until host render's scene mode 0
         // has gone out. Scene mode 0 is never held: it is the safe direction.
+        // Build 39: the field of view check's log on or off too (it never starts while host render runs, and its on
+        // sends nothing while testLive is set: runFovLog).
         func allowed(_ j: Job) -> Bool {
             switch j {
-            case .test, .restore, .sceneOff: return true
+            case .test, .restore, .sceneOff, .fovLog: return true
             default: return false
             }
         }
@@ -433,6 +476,8 @@ public final class SettingsControl: @unchecked Sendable {
                 }
             }
             guard let job = nextJob() else {
+                // Build 39: the glasses' own picture, once a link, once what the new link queued has run (readPictureIfDue).
+                if !isTestLive { readPictureIfDue() }
                 // Build 29: the factory calibration, read once nothing else waits and never during the test.
                 if !isTestLive { readCalibrationIfDue() }
                 // Nothing kept up by itself while the host render test is live (no 3D ask, no follow, no Ultrawide).
@@ -447,6 +492,7 @@ public final class SettingsControl: @unchecked Sendable {
                     }
                 }
                 if watchDue { watchAnchorAndUltrawide() }
+                if fovReadDue { readForFovCheck() }
                 Thread.sleep(forTimeInterval: 0.25)
                 continue
             }
@@ -462,6 +508,7 @@ public final class SettingsControl: @unchecked Sendable {
             case .recentre: recentreNow()
             case .sceneOff: sendSceneModeOff()
             case .test(let step, let run, let done): done(runTest(step, run: run))
+            case .fovLog(let on, let want, let run, let done): done(runFovLog(on: on, link: want, run: run))
             }
             state.busy = false
             publish()
@@ -475,14 +522,24 @@ public final class SettingsControl: @unchecked Sendable {
     private func openLink(queueApply: Bool) -> Bool {
         guard let l = try? ControlLink() else {
             // Review, build 36: no link, no known space mode (another pair of glasses may come next).
-            if state.link || state.oneSpaceMode != nil { state.link = false; state.oneSpaceMode = nil; publish() }
+            // Build 39: nor the glasses' own picture.
+            if state.link || state.oneSpaceMode != nil || state.pictureKnown {
+                state.link = false
+                state.oneSpaceMode = nil
+                state.forgetPicture()
+                publish()
+            }
             return false
         }
         link = l
         linkOpenedAt = Date()
         state.linksOpened += 1
-        // Build 36: the space mode (Anchor) is not known on a new link until it answers.
+        // Build 36: the space mode (Anchor) is not known on a new link until it answers. Build 39: nor the glasses' own
+        // picture, and the field of view check's reads start afresh.
         state.oneSpaceMode = nil
+        state.forgetPicture()
+        fovGaveUp = []
+        fovSilent = [:]
         sizeUnanswered = false
         sizeSilent = 0
         plog("settings: control link open via \(l.via)")
@@ -1378,11 +1435,9 @@ extension SettingsControl {
         var answer = TestAnswer(ok: false, stereo: state.stereo)
         guard let l = link, !l.closed else {
             if case .sceneOff = step {
-                if netLogOn {
-                    // No link to send on: the phone stops listening; a new link turns scene mode off (sceneLeftOn).
-                    netLogOn = false
-                    GlassesNetLog.shared.stop()
-                }
+                // No link to send on: the phone stops listening; a new link turns scene mode off (sceneLeftOn) and the
+                // glasses' log too (netLogLeftOn).
+                netLogStop(nil)
                 if boostSetByTest {
                     boostSetByTest = false
                     plog("host render test: Frame Rate Boost: no control link to set it off on; it may be left on. The next run of the test sets it off")
@@ -1458,17 +1513,8 @@ extension SettingsControl {
             } else {
                 plog("\(name): the glasses' display mode (10078, read only): no answer")
             }
-            guard let at = GlassesNetLog.addresses(via: l.via, allowUnbound: true),
-                  GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) else {
-                plog("\(name): the glasses' log not opened (link \(l.via))")
-                return answer
-            }
-            paceSet()
-            let a: ControlWire.Answer? = (try? l.request("net log on (10280 = 1)") { try ControlWire.netLogFrame($0, on: true) }) ?? nil
-            lastSetAt = Date()
-            // Sent: maybe on even with no answer, so it is turned off at the end either way.
-            netLogOn = true
-            Self.netLogLeftOn = true
+            // Build 39: the phone's listener and 10280 = 1, shared with the field of view check (netLogStart).
+            guard case .sent(let a) = netLogStart(l, name: name) else { return answer }
             answer.result = a?.result
             answer.ok = a?.result == 0
             // As xreal-spatial-desk: their modules connect before anything else goes out, so their first lines are seen.
@@ -1699,16 +1745,7 @@ extension SettingsControl {
         // mode 0, not after: the poses still go until this step is done, and they alone would start host render again.
         // (Since build 31 the boost step sends its off straight away, so none is due here; kept as a guard.)
         let boostOffSent = testBoostOff(l)
-        defer {
-            if netLogOn {
-                if !l.closed {
-                    let a: ControlWire.Answer? = (try? l.request("net log off (10280, empty)") { try ControlWire.netLogFrame($0, on: false) }) ?? nil
-                    if a != nil { Self.netLogLeftOn = false }
-                }
-                netLogOn = false
-                GlassesNetLog.shared.stop()
-            }
-        }
+        defer { netLogStop(l) }
         jobsLock.lock()
         let name = liveSession ? "host render" : "host render test"
         jobsLock.unlock()
@@ -1736,5 +1773,245 @@ extension SettingsControl {
         sceneSent = false
         lastSetAt = Date()
         return result
+    }
+}
+
+// MARK: Build 39: the field of view check
+
+extension SettingsControl {
+    /// What netLogStart did.
+    enum NetLogStart: Equatable {
+        /// The phone couldn't listen (no address for the link, or the port busy): nothing sent.
+        case notOpened
+        /// No longer wanted after the gap between sets: nothing sent, the listener closed.
+        case notWanted
+        /// 10280 = 1 sent, and its answer (nil: none).
+        case sent(ControlWire.Answer?)
+    }
+
+    /// The glasses' log on, as host render turns it on (TestStep.netLogOn): the phone listens on
+    /// the glasses' link (GlassesNetLog), then, after the usual gap between sets, 10280 = 1. Once sent it may be on even
+    /// with no answer, so netLogOn and netLogLeftOn are set and the end turns it off either way (netLogStop). Build 39:
+    /// shared with the field of view check, which asks [stillWanted] again after the gap.
+    func netLogStart(_ l: ControlLink, name: String, stillWanted: () -> Bool = { true }) -> NetLogStart {
+        guard let at = GlassesNetLog.addresses(via: l.via, allowUnbound: true),
+              GlassesNetLog.shared.start(local: at.local, glasses: at.glasses) else {
+            plog("\(name): the glasses' log not opened (link \(l.via))")
+            return .notOpened
+        }
+        paceSet()
+        guard stillWanted(), !l.closed else {
+            // The phone's side only was opened: closed again, unless the glasses' log is on for someone else.
+            if !netLogOn { GlassesNetLog.shared.stop() }
+            plog("\(name): the glasses' log not asked for: no longer wanted after the wait (or the link closed)")
+            return .notWanted
+        }
+        let a: ControlWire.Answer? = (try? l.request("net log on (10280 = 1)") { try ControlWire.netLogFrame($0, on: true) }) ?? nil
+        lastSetAt = Date()
+        // Sent: maybe on even with no answer, so it is turned off at the end either way.
+        netLogOn = true
+        Self.netLogLeftOn = true
+        return .sent(a)
+    }
+
+    /// The glasses' log off (10280, an empty request) if it was turned on, then the phone's listener closed, as host
+    /// render's end has always done; netLogLeftOn cleared once an off is answered. With no open link [l], the phone's
+    /// side only: netLogLeftOn stays, so the next link on the One family sends the off (openLink). Build 39: shared
+    /// with the field of view check.
+    func netLogStop(_ l: ControlLink?) {
+        guard netLogOn else { return }
+        if let l, !l.closed {
+            let a: ControlWire.Answer? = (try? l.request("net log off (10280, empty)") { try ControlWire.netLogFrame($0, on: false) }) ?? nil
+            if a != nil { Self.netLogLeftOn = false }
+        }
+        netLogOn = false
+        GlassesNetLog.shared.stop()
+    }
+
+    /// Build 39: a float the glasses answered (10425's diagonal, 10397's size factor, 10400's distance), only from a
+    /// plain answer: result 0, the usual shape, no text, no second value, and a finite value. An empty answer reads
+    /// nil here (proto3 leaves a 0 out; none of these is 0), as does a refusal, so neither passes for a number.
+    public static func plainFloat(_ a: ControlWire.Answer?) -> Double? {
+        guard let a, a.result == 0, a.shaped, a.text == nil, a.value2 == nil, let v = a.value, v.isFinite else { return nil }
+        return v
+    }
+
+    /// Build 39: a range the glasses answered (10424: field 2 the smallest, field 3 the largest), only from a plain
+    /// answer: result 0, the usual shape, no text, both values there and finite.
+    public static func plainRange(_ a: ControlWire.Answer?) -> (min: Double, max: Double)? {
+        guard let a, a.result == 0, a.shaped, a.text == nil, let lo = a.value, let hi = a.value2, lo.isFinite, hi.isFinite else {
+            return nil
+        }
+        return (lo, hi)
+    }
+
+    /// Build 39: what a read of the glasses' own picture got, for the log: its value ([show]), "not read (result N)"
+    /// for a refusal, "no answer", or "not a plain answer".
+    static func pictureText(_ a: ControlWire.Answer?, _ value: Double?, _ show: (Double) -> String) -> String {
+        guard let a else { return "no answer" }
+        if a.result != 0 { return "not read (result \(a.result))" }
+        return value.map(show) ?? "not a plain answer"
+    }
+
+    /// Build 39, read only, once on each One family link: the glasses' own picture (readPicture). From the settings
+    /// thread's idle turn, as the factory calibration, so whatever the new link queued (the settings put right, scene mode
+    /// 0 or the glasses' log off left on by an earlier link) goes first and isn't held up by reads glasses may not
+    /// answer; never begun while the host render test is live.
+    private func readPictureIfDue() {
+        // Review, build 39: not after a quit's restore (reads only, but nothing more is wanted then).
+        guard glasses.family == .one, !leaving, pictureReadOnLink != state.linksOpened, let l = link, !l.closed else { return }
+        pictureReadOnLink = state.linksOpened
+        readPicture(l)
+        publish()
+    }
+
+    /// Build 39, read only: the glasses' own picture as their menu sets it, the menu's diagonal (10425) and its range
+    /// (10424), the size factor (10397) and the distance (10400), kept in the state and logged in one line. Nothing is
+    /// set. 10425 and 10424 are new to this app, so they wait 1.5 s at most for an answer, not the usual 3.
+    func readPicture(_ l: ControlLink) {
+        let diagonal: ControlWire.Answer? = l.get(ControlWire.diagonalInchesGet, wait: 1.5)
+        let range: ControlWire.Answer? = l.closed ? nil : l.get(ControlWire.diagonalRangeGet, wait: 1.5)
+        let size: ControlWire.Answer? = l.closed ? nil : l.get(ControlWire.sizeGet)
+        let distance: ControlWire.Answer? = l.closed ? nil : l.get(ControlWire.distanceGet)
+        state.oneDiagonalInches = Self.plainFloat(diagonal)
+        let r = Self.plainRange(range)
+        state.oneDiagonalMin = r?.min
+        state.oneDiagonalMax = r?.max
+        state.oneSize = Self.plainFloat(size)
+        state.oneDistance = Self.plainFloat(distance)
+        // The check's reads don't ask again what this link refused.
+        for (type, a) in [(ControlWire.diagonalInchesGet, diagonal), (ControlWire.sizeGet, size), (ControlWire.distanceGet, distance)] {
+            if let a, a.result != 0 { fovGaveUp.insert(type) }
+        }
+        let rangeText: String
+        if let range, range.result != 0 {
+            rangeText = "not read (result \(range.result))"
+        } else if let r {
+            rangeText = String(format: "%.0f to %.0f in", r.min, r.max)
+        } else {
+            rangeText = range == nil ? "no answer" : "not a plain answer"
+        }
+        let diagonalText: String = Self.pictureText(diagonal, state.oneDiagonalInches, { String(format: "%.0f in", $0) })
+        let sizeText: String = Self.pictureText(size, state.oneSize, { String(format: "%.2f", $0) })
+        let distanceText: String = Self.pictureText(distance, state.oneDistance, { String(format: "%.1f m", $0) })
+        plog("settings: the glasses' picture (read only): diagonal \(diagonalText) (10425), range \(rangeText) (10424), "
+             + "size factor \(sizeText) (10397), distance \(distanceText) (10400)")
+    }
+
+    /// Build 39: the field of view check is starting: the glasses' own picture is read every few seconds from now on,
+    /// and its log may be turned on (fovCheckLog). The check's run number, for fovCheckLog.
+    @discardableResult
+    public func beginFovCheck() -> Int {
+        jobsLock.lock()
+        fovRun += 1
+        fovWatching = true
+        let run = fovRun
+        jobsLock.unlock()
+        return run
+    }
+
+    /// Build 39: the field of view check has ended: no more reads, and an "on" for its log still queued sends nothing
+    /// (its "off" still runs).
+    public func endFovCheck() {
+        jobsLock.lock(); fovWatching = false; jobsLock.unlock()
+    }
+
+    /// Build 39: queues the field of view check's glasses' log on (for control link number [link], in check run [run])
+    /// or off; [done] is called on the settings thread with whether it was done (also when it is not run: the link
+    /// stopped). In order with everything else, and never held by host render (it can't run with it).
+    public func fovCheckLog(on: Bool, link: Int, run: Int, done: @escaping @Sendable (Bool) -> Void) {
+        jobsLock.lock()
+        jobs.append(.fovLog(on: on, link: link, run: run, done: done))
+        jobsLock.unlock()
+    }
+
+    /// Whether field of view check run [run] may still turn the glasses' log on: current, not ended, not quitting, and
+    /// host render not holding the settings (it has the log then).
+    private func fovStillWanted(_ run: Int) -> Bool {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        return fovWatching && run == fovRun && !leaving && !testLive
+    }
+
+    /// Build 39: the field of view check's log on or off (fovCheckLog), with host render's own steps (netLogStart,
+    /// netLogStop). The One family only, and on only on control link number [want].
+    private func runFovLog(on: Bool, link want: Int, run: Int) -> Bool {
+        guard on else {
+            netLogStop(link)
+            return true
+        }
+        guard fovStillWanted(run) else {
+            plog("fov check: the glasses' log not turned on: the check has ended, the app is quitting or host render holds the settings")
+            return false
+        }
+        guard glasses.family == .one, let l = link, !l.closed, want == state.linksOpened else {
+            plog("fov check: the glasses' log not turned on: no One family control link number \(want) (now number \(state.linksOpened))")
+            return false
+        }
+        guard case .sent(let a) = netLogStart(l, name: "fov check", stillWanted: { self.fovStillWanted(run) }) else { return false }
+        plog("fov check: the glasses' log on (10280 = 1): \(a.map { "result \($0.result)" } ?? "no answer")")
+        return a?.result == 0
+    }
+
+    /// The field of view check runs and its reads are due (One family only).
+    private var fovReadDue: Bool {
+        jobsLock.lock()
+        let on = fovWatching, run = fovRun
+        jobsLock.unlock()
+        return on && !leaving && glasses.family == .one && (run != fovReadRun || Date().timeIntervalSince(lastFovReadAt) >= FovCheckPlan.readEveryS)
+    }
+
+    /// Build 39, read only, every FovCheckPlan.readEveryS while the field of view check runs: the menu's diagonal
+    /// (10425), the size factor (10397), the distance (10400), the space mode (10421), Ultrawide (10277) and 3D (10273),
+    /// into the state; the app logs each change (FovCheckLog). A read refused, or twice unanswered, on this link isn't
+    /// asked again on it. An unanswered read leaves the value as it was; a refusal or an answer of another shape
+    /// makes it not known.
+    private func readForFovCheck() {
+        // From when the reads end, as the watch: glasses slow to answer are not read again at once.
+        jobsLock.lock()
+        let run = fovRun
+        jobsLock.unlock()
+        defer {
+            lastFovReadAt = Date()
+            fovReadRun = run
+        }
+        guard let l = link, !l.closed else { return }
+        /// The answer, or nil when skipped or unanswered.
+        func ask(_ type: Int) -> ControlWire.Answer? {
+            // A check that ended mid-pass reads no more, so its log's off (queued behind this) goes out promptly.
+            jobsLock.lock()
+            let current = fovWatching && fovRun == run
+            jobsLock.unlock()
+            guard current, !fovGaveUp.contains(type), !l.closed else { return nil }
+            guard let a = l.get(type) else {
+                let n = (fovSilent[type] ?? 0) + 1
+                fovSilent[type] = n
+                if n >= 2 {
+                    fovGaveUp.insert(type)
+                    plog("settings: fov check: \(type) unanswered twice; not asked again on this link")
+                }
+                return nil
+            }
+            fovSilent[type] = 0
+            if a.result != 0 {
+                fovGaveUp.insert(type)
+                plog("settings: fov check: \(type) refused (result \(a.result)); not asked again on this link")
+            }
+            return a
+        }
+        var changed = false
+        func update(_ value: inout Double?, _ new: Double?) {
+            if new != value { value = new; changed = true }
+        }
+        if let a = ask(ControlWire.diagonalInchesGet) { update(&state.oneDiagonalInches, Self.plainFloat(a)) }
+        if let a = ask(ControlWire.sizeGet) { update(&state.oneSize, Self.plainFloat(a)) }
+        if let a = ask(ControlWire.distanceGet) { update(&state.oneDistance, Self.plainFloat(a)) }
+        if let a = ask(ControlWire.spaceModeGet) {
+            let mode = Self.spaceMode(a)
+            if mode != state.oneSpaceMode { state.oneSpaceMode = mode; changed = true }
+        }
+        // Ultrawide and 3D as read() takes them, but only from an answer with result 0.
+        if let a = ask(ControlWire.ultrawideGet), a.result == 0, a.flag != state.ultrawide { state.ultrawide = a.flag; changed = true }
+        if let a = ask(ControlWire.stereoGet), a.result == 0, a.flag != state.stereo { state.stereo = a.flag; changed = true }
+        if changed { publish() }
     }
 }
