@@ -152,6 +152,8 @@ public final class SettingsControl: @unchecked Sendable {
     private let jobsLock = NSLock()
     private let calibrationLock = NSLock()
     private var calibration: FactoryCalibration?
+    /// Build 43: one was read but had nothing the app keeps (FactoryCalibration.hasParts). With calibrationLock.
+    private var calibrationDropped = false
     /// The calibration reads this control has sent (the settings thread only), the most there may be, and the control
     /// link (State.linksOpened) the last one went out on: one try a link, so two tries never go to one dead link.
     private var calibrationTriesUsed = 0
@@ -775,6 +777,9 @@ public final class SettingsControl: @unchecked Sendable {
         for line in cal.lines { plog("settings: factory calibration: \(line)") }
         guard cal.hasParts else {
             plog("settings: factory calibration: neither a gyro matrix nor a display orientation in it; not kept")
+            calibrationLock.lock()
+            calibrationDropped = true
+            calibrationLock.unlock()
             return
         }
         calibrationLock.lock()
@@ -788,6 +793,12 @@ public final class SettingsControl: @unchecked Sendable {
     public var factoryCalibration: FactoryCalibration? {
         calibrationLock.lock(); defer { calibrationLock.unlock() }
         return calibration
+    }
+
+    /// Build 43: a factory calibration was read but not kept, for want of anything the app uses in it.
+    public var factoryCalibrationDropped: Bool {
+        calibrationLock.lock(); defer { calibrationLock.unlock() }
+        return calibrationDropped
     }
 
     private func publish() {

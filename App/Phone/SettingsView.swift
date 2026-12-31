@@ -229,7 +229,7 @@ struct SettingsView: View {
         }
     }
 
-    /// Developer, build 43: the accelerometer check (AccelCheckRun), the glasses resting in ten positions or more while their
+    /// Developer, build 43: the accelerometer check (AccelCheckRun), the glasses resting in twelve positions or more while their
     /// accelerometer's own offset is measured. Pressed again, it ends and gives its verdict. Any glasses whose sensor
     /// stream is coming (the line under it says when it isn't).
     private var accelCheckRows: some View {
@@ -240,7 +240,7 @@ struct SettingsView: View {
                 accelCheck.press()
             }
             .disabled(!accelCheck.running && accelCheck.unavailable != nil)
-            Text(L("Take the glasses off, keep them plugged in, and rest them still for 3 seconds in each of 12 different positions: the six sides (upright, upside down, lenses up, lenses down on a soft cloth, on each end), then leaning in between. The phone taps as each is taken and says what is missing. Nothing is sent to the glasses"))
+            Text(L("Take the glasses off, keep them plugged in, and rest them still for 3 seconds in each of 14 different positions: the six sides (upright, upside down, lenses up, lenses down on a soft cloth, on each end), then leaning in between. The phone taps as each is taken and says what is missing. Nothing is sent to the glasses"))
                 .font(.footnote).foregroundStyle(Theme.ink2)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.bottom, 4)

@@ -10,8 +10,8 @@ import Foundation
 /// so every pose's mean reading a has |a - c| = g: the readings lie on a sphere round c. Which way up each pose is
 /// doesn't matter, and gravity here is solved for, not assumed. Each axis may also have a scale of its own (0.1 % is
 /// 0.01 m/s2, as much as the offsets looked for, and the factory's `scale_accel` of 1, 1, 1 may only mean it wasn't
-/// measured), which makes the sphere an ellipsoid along the axes: that is fitted too. Not modelled: axes out of square
-/// with each other. Those show in the residual, and widen the error given.
+/// measured), which makes the sphere an ellipsoid along the axes: that is fitted too. Not in the verdict's model: axes out
+/// of square with each other. Those show in the residual, and widen the error given; [fuller] fits them too, for the log.
 ///
 /// Everything is in the sensor's raw axes, as ImuSample gives them, before HeadFusion's signs: the factory's offset is
 /// taken to be in those too, which is part of what the check tests.
@@ -94,6 +94,8 @@ public struct AccelPoseFinder: Sendable {
         var accelSq = SIMD3<Double>(repeating: 0)
         var gyroSum = SIMD3<Double>(repeating: 0)
         var temperature = 0.0
+        /// The readings [temperature] is the sum of: those that are numbers.
+        var warm = 0
         var n = 0
         var s = 0.0
     }
@@ -141,7 +143,10 @@ public struct AccelPoseFinder: Sendable {
         current.accelSum += s.accel
         current.accelSq += s.accel * s.accel
         current.gyroSum += s.gyro
-        current.temperature += s.temperature
+        if s.temperature.isFinite {
+            current.temperature += s.temperature
+            current.warm += 1
+        }
         current.n += 1
         current.s += dt
         guard current.s >= Self.chunkS - 1e-9 else { return nil }
@@ -205,6 +210,7 @@ public struct AccelPoseFinder: Sendable {
         var sq = SIMD3<Double>(repeating: 0)
         var g = SIMD3<Double>(repeating: 0)
         var warmth = 0.0
+        var warm = 0
         var n = 0
         var seconds = 0.0
         for c in part {
@@ -212,6 +218,7 @@ public struct AccelPoseFinder: Sendable {
             sq += c.accelSq
             g += c.gyroSum
             warmth += c.temperature
+            warm += c.warm
             n += c.n
             seconds += c.s
         }
@@ -221,7 +228,7 @@ public struct AccelPoseFinder: Sendable {
         let sd = SIMD3<Double>(variance.x.squareRoot(), variance.y.squareRoot(), variance.z.squareRoot())
         // Exactly 0 throughout is a sample made without one.
         return AccelPose(accel: mean, accelSd: sd, gyro: g / count, samples: n, seconds: seconds,
-                         temperature: warmth.isFinite && warmth != 0 ? warmth / count : nil)
+                         temperature: warm > 0 && warmth != 0 ? warmth / Double(warm) : nil)
     }
 
     /// The angle between two readings, degrees; 0 if either is nothing.
@@ -236,15 +243,15 @@ public struct AccelPoseFinder: Sendable {
 public enum AccelCheck {
     /// The fit's unknowns: the offset, gravity, and the scales of y and z against x's.
     public static let unknowns = 6
-    /// The fewest poses a verdict is given on, and only with one on every side (missing). Four to
-    /// spare. Simulated (20,000 runs a case, scales up to 0.5 % out, each pose off by 10 to 20 degrees): with fewer, a
-    /// sensor drifting by 0.01 m/s2 over the run leaves nearly every run too uncertain to tell; with 10 it leaves four
-    /// in ten so, and with posesAdvised next to none.
-    public static let posesForVerdict = 10
+    /// The fewest poses a verdict is given on, and only with one on every side (missing). Six to spare: with fewer, each
+    /// pose has so much say in the fit that one bad one bends it to itself and hardly shows. Simulated (20,000 runs a case):
+    /// one pose 0.03 to 0.05 m/s2 off gave a confident wrong answer 2 to 4 times in 1,000 with 10.
+    public static let posesForVerdict = 12
     /// What the wearer is told to aim for.
-    public static let posesAdvised = 12
-    /// The most an error in one pose may be magnified in the offset (Fit.magnified) for a fit to be taken: 0.7 for one
-    /// pose square on each side, without end when the poses lie in one plane or none tells a scale from an offset.
+    public static let posesAdvised = 14
+    /// From this many on, an answer still not sure isn't likely to come with more: the sensor's axes may be out of square.
+    public static let posesEnough = 16
+    /// The most errors in the poses may be magnified in the offset (Fit.magnified) for a fit to be taken.
     public static let magnifiedMax = 3.0
     /// The least the tolerance is, m/s2 (0.02 degrees of tilt): however small the fit's own error comes out, an
     /// offset isn't steady to better than this from one day or temperature to another.
@@ -291,6 +298,17 @@ public enum AccelCheck {
         return Side(axis: axis, positive: a[axis] > 0)
     }
 
+    /// Which way the glasses lay in [pose], for telling the wearer: on a side when within the finder's apartDeg of it, else
+    /// leaning between the two it is nearest to. Resting them flat for a leaning one would replace the flat one instead.
+    public static func place(_ pose: AccelPose, _ axes: HeadFusion.Axes) -> String {
+        let first = nearest(pose)
+        guard pose.length > 0 else { return first.name(axes) }
+        let a: SIMD3<Double> = pose.accel / pose.length
+        if abs(a[first.axis]) >= cos(AccelPoseFinder.apartDeg * Double.pi / 180) { return first.name(axes) }
+        let second: Int = (0..<3).filter { $0 != first.axis }.max { abs(a[$0]) < abs(a[$1]) } ?? first.axis
+        return "leaning, between \(first.name(axes)) and \(Side(axis: second, positive: a[second] > 0).name(axes))"
+    }
+
     /// The sides no pose is on yet.
     public static func missing(_ poses: [AccelPose]) -> [Side] {
         Side.all.filter { s in
@@ -312,7 +330,9 @@ public enum AccelCheck {
         public var residualRms: Double
         public var residualWorst: Double
         public var worstPose: Int
-        /// How much an error in the poses is magnified in the offset's worst axis (magnifiedMax).
+        /// How much larger than the error of a pose the error it leaves in the offset's worst axis is, with errors of one size
+        /// in every pose, each by itself (magnifiedMax): 0.7 for one pose square on each side, less with more, without end
+        /// when the poses lie in one plane or none tells a scale from an offset.
         public var magnified: Double
         /// The standard error of each axis of the offset, m/s2.
         public var sigma: SIMD3<Double>
@@ -321,6 +341,9 @@ public enum AccelCheck {
         public var missing: [Side]
         /// How far the poses' temperatures lie apart; nil when not given.
         public var warmth: Double?
+        /// The offset fitted again without each pose in turn; nil where the rest are too alike to give one. Empty below
+        /// posesForVerdict.
+        public var without: [SIMD3<Double>?] = []
 
         /// Poses beyond the unknowns: what the fit can be checked by. With none the residual is nothing by construction and
         /// [sigma] is from the poses' own noise alone.
@@ -340,11 +363,23 @@ public enum AccelCheck {
         if poses.count < unknowns { return "only \(poses.count) of the \(unknowns) positions the sums need" }
         guard let f = solve(poses) else { return "the positions are too alike for the sums to have a solution" }
         return f.magnified <= magnifiedMax ? nil
-            : String(format: "the positions are too alike: an error in one would come out %.1f times as large (at most %.0f is taken)", f.magnified, magnifiedMax)
+            : String(format: "the positions are too alike: their errors would come out %.1f times as large (at most %.0f is taken)", f.magnified, magnifiedMax)
     }
 
     /// The ellipsoid through [poses]; nil when there are too few or they are too alike ([refusal] says which).
     public static func fit(_ poses: [AccelPose]) -> Fit? {
+        guard var f = taken(poses) else { return nil }
+        if poses.count >= posesForVerdict {
+            f.without = poses.indices.map { i in
+                var rest = poses
+                rest.remove(at: i)
+                return taken(rest)?.offset
+            }
+        }
+        return f
+    }
+
+    private static func taken(_ poses: [AccelPose]) -> Fit? {
         guard poses.count >= unknowns, let f = solve(poses), f.magnified <= magnifiedMax else { return nil }
         return f
     }
@@ -431,16 +466,144 @@ public enum AccelCheck {
         guard (c + sigma).sum().isFinite, magnified.isFinite else { return nil }
         let warm: [Double] = poses.compactMap { $0.temperature }
         var warmth: Double?
-        if warm.count == n, let lo = warm.min(), let hi = warm.max() { warmth = hi - lo }
+        if warm.count > 1, let lo = warm.min(), let hi = warm.max() { warmth = hi - lo }
         return Fit(offset: c * unit, gravity: gravity * unit, scaleY: 1 / w.y.squareRoot(), scaleZ: 1 / w.z.squareRoot(),
                    residualRms: (sumSq / Double(n)).squareRoot(), residualWorst: worst, worstPose: worstPose, magnified: magnified,
                    sigma: sigma, poses: n, missing: missing(poses), warmth: warmth)
     }
 
     /// The pose to take again, from 1: the one furthest off the fit, once two or more to spare can tell which that is, and
-    /// only if it is off by more than the least tolerance.
-    public static func retake(_ fit: Fit) -> Int? {
-        fit.spare >= 2 && fit.residualWorst > toleranceMin ? fit.worstPose : nil
+    /// only if it is off by more than the least tolerance. Not one of [again], taken again already: still off then, it isn't
+    /// the pose that is wrong but the model (axes out of square), and asking would never end.
+    public static func retake(_ fit: Fit, again: Set<Int> = []) -> Int? {
+        fit.spare >= 2 && fit.residualWorst > toleranceMin && !again.contains(fit.worstPose) ? fit.worstPose : nil
+    }
+
+    // MARK: the fuller fit, for the log
+
+    /// The offset with axes of any scale and any angle to each other: a fuller model to set beside the verdict's, never what
+    /// a verdict is from.
+    public struct Fuller: Equatable, Sendable {
+        public var offset: SIMD3<Double>
+        /// The standard error of each axis of the offset, m/s2; nil with no pose to spare.
+        public var sigma: SIMD3<Double>?
+        /// The local gravity as the x axis's scale reads it, m/s2.
+        public var gravity: Double
+        /// The scales of y and z over x's.
+        public var scaleY: Double
+        public var scaleZ: Double
+        /// How far each pair of axes is from square, as the cosine of the angle between them (0.001 is 0.06 degrees): how much of
+        /// the one the other reads.
+        public var xy: Double
+        public var xz: Double
+        public var yz: Double
+        public var residualRms: Double
+        public var residualWorst: Double
+        /// As Fit.magnified.
+        public var magnified: Double
+        public var poses: Int
+    }
+
+    /// Its unknowns: five for the shape, three for the offset, one for gravity.
+    public static let fullerUnknowns = 9
+
+    /// The ellipsoid a^T M a + 2 a . u + k = 0 through [poses], M symmetric with a trace of 3, by least squares linear in
+    /// M's other five terms, u and k; the offset is then -M^-1 u. The inverse of M is, but for its size, the products of the
+    /// axes' directions with each other: their lengths are the scales, their angles the cross terms. Nil below
+    /// posesForVerdict, or when there is no such ellipsoid.
+    public static func fuller(_ poses: [AccelPose]) -> Fuller? {
+        let n = poses.count
+        guard n >= posesForVerdict else { return nil }
+        let unit: Double = poses.reduce(0.0) { $0 + $1.length } / Double(n)
+        guard unit.isFinite, unit > 0 else { return nil }
+        // M = I + D, D without a trace: |x|^2 = -x^T D x - 2 x . u - k.
+        var rows = [[Double]]()
+        var right = [Double]()
+        for p in poses {
+            let x: SIMD3<Double> = p.accel / unit
+            rows.append([x.z * x.z - x.x * x.x, x.z * x.z - x.y * x.y, -2 * x.x * x.y, -2 * x.x * x.z, -2 * x.y * x.z,
+                         -2 * x.x, -2 * x.y, -2 * x.z, -1])
+            right.append((x * x).sum())
+        }
+        let m = fullerUnknowns
+        var normal = [[Double]](repeating: [Double](repeating: 0, count: m), count: m)
+        var rhs = [Double](repeating: 0, count: m)
+        for i in 0..<n {
+            for a in 0..<m {
+                rhs[a] += rows[i][a] * right[i]
+                for b in 0..<m { normal[a][b] += rows[i][a] * rows[i][b] }
+            }
+        }
+        guard let p = gauss(normal, rhs) else { return nil }
+        let shape: [[Double]] = [[1 + p[0], p[2], p[3]], [p[2], 1 + p[1], p[4]], [p[3], p[4], 1 - p[0] - p[1]]]
+        var inverse = [[Double]]()
+        for a in 0..<3 {
+            var e = [0.0, 0.0, 0.0]
+            e[a] = 1
+            guard let column = gauss(shape, e) else { return nil }
+            inverse.append(column)
+        }
+        guard inverse[0][0] > 0, inverse[1][1] > 0, inverse[2][2] > 0 else { return nil }
+        func times(_ q: [[Double]], _ v: SIMD3<Double>) -> SIMD3<Double> {
+            SIMD3<Double>(q[0][0] * v.x + q[0][1] * v.y + q[0][2] * v.z, q[1][0] * v.x + q[1][1] * v.y + q[1][2] * v.z,
+                          q[2][0] * v.x + q[2][1] * v.y + q[2][2] * v.z)
+        }
+        let u = SIMD3<Double>(p[5], p[6], p[7])
+        let c: SIMD3<Double> = -times(inverse, u)
+        let g2: Double = (c * times(shape, c)).sum() - p[8]
+        guard g2.isFinite, g2 > 0 else { return nil }
+        let size: Double = g2.squareRoot()
+
+        // How the offset follows from the nine: by u, and a little by the shape (c = -M^-1 u, so dc = -M^-1 (du + dM c)).
+        let turns: [SIMD3<Double>] = [
+            SIMD3<Double>(c.x, 0, -c.z), SIMD3<Double>(0, c.y, -c.z), SIMD3<Double>(c.y, c.x, 0), SIMD3<Double>(c.z, 0, c.x), SIMD3<Double>(0, c.z, c.y),
+            SIMD3<Double>(1, 0, 0), SIMD3<Double>(0, 1, 0), SIMD3<Double>(0, 0, 1), .zero,
+        ]
+        let by: [SIMD3<Double>] = turns.map { -times(inverse, $0) }
+        var share = SIMD3<Double>(repeating: 0)
+        for axis in 0..<3 {
+            let g: [Double] = by.map { $0[axis] }
+            guard let h = gauss(normal, g) else { return nil }
+            share[axis] = max(0, zip(g, h).reduce(0.0) { $0 + $1.0 * $1.1 })
+        }
+        var linearSq = 0.0
+        var sumSq = 0.0
+        var worst = 0.0
+        for i in 0..<n {
+            let predicted: Double = zip(rows[i], p).reduce(0.0) { $0 + $1.0 * $1.1 }
+            linearSq += (right[i] - predicted) * (right[i] - predicted)
+            let d: SIMD3<Double> = poses[i].accel / unit - c
+            let r: Double = (max(0, (d * times(shape, d)).sum()).squareRoot() - size) * unit
+            sumSq += r * r
+            worst = max(worst, abs(r))
+        }
+        let root = SIMD3<Double>(share.x.squareRoot(), share.y.squareRoot(), share.z.squareRoot())
+        let lengths = SIMD3<Double>(inverse[0][0].squareRoot(), inverse[1][1].squareRoot(), inverse[2][2].squareRoot())
+        let magnified: Double = 2 * size * root.max()
+        guard magnified.isFinite, (c + lengths).sum().isFinite else { return nil }
+        return Fuller(offset: c * unit, sigma: n > m ? root * (linearSq / Double(n - m)).squareRoot() * unit : nil,
+                      gravity: size * lengths.x * unit, scaleY: lengths.y / lengths.x, scaleZ: lengths.z / lengths.x,
+                      xy: inverse[0][1] / (lengths.x * lengths.y), xz: inverse[0][2] / (lengths.x * lengths.z),
+                      yz: inverse[1][2] / (lengths.y * lengths.z), residualRms: (sumSq / Double(n)).squareRoot(),
+                      residualWorst: worst, magnified: magnified, poses: n)
+    }
+
+    /// The fuller fit's line for the log; nil below posesForVerdict.
+    public static func fullerLine(_ poses: [AccelPose]) -> String? {
+        guard poses.count >= posesForVerdict else { return nil }
+        let head = "a fuller model for comparison only (axes at any angle to each other; the verdict is not from it): "
+        guard let f = fuller(poses) else { return head + "the sums have no solution" }
+        guard f.magnified <= magnifiedMax else {
+            return head + String(format: "the positions are too alike for it: their errors would come out %.1f times as large (at most %.0f is taken)",
+                                 f.magnified, magnifiedMax)
+        }
+        return head + "offset \(show(f.offset)) m/s2, "
+            + (f.sigma.map { "one standard error \(plain($0))" } ?? "no position to spare to tell its error by")
+            + String(format: "; gravity %.4f m/s2 by the x axis; the y axis reads %+.3f %% and the z axis %+.3f %% against x; ",
+                     f.gravity, (f.scaleY - 1) * 100, (f.scaleZ - 1) * 100)
+            + String(format: "out of square: x and y %+.3f %%, x and z %+.3f %%, y and z %+.3f %%; ", f.xy * 100, f.xz * 100, f.yz * 100)
+            + String(format: "the positions are off it by %.4f m/s2 RMS, %.4f at worst; %ld positions, their errors magnified %.1f times",
+                     f.residualRms, f.residualWorst, f.poses, f.magnified)
     }
 
     /// [m] x = [v] by Gaussian elimination with partial pivoting; nil when it is singular.
@@ -522,12 +685,27 @@ public enum AccelCheck {
         return zero ? .none : .factory(plus ? 1 : -1)
     }
 
-    /// The sign of an axis known to have the factory's offset or its negative: they are 2 b apart, so a measurement good to
-    /// less than b tells them. Nil when it doesn't.
-    static func sign(measured c: Double, tolerance t: Double, factory b: Double) -> Int? {
-        guard t < abs(b) else { return nil }
-        if abs(c - b) <= t { return 1 }
-        return abs(c + b) <= t ? -1 : nil
+    /// The pose the answer hangs on, from 1: left out, the offset on an axis that can be told (not .open) moves by more than
+    /// half of the factory's there, from what was measured or from what that was taken for, or the rest give no fit at all.
+    /// A bad pose among few bends the fit to itself and leaves a small residual; this is what shows it. The one that moves
+    /// it most; nil when no pose does.
+    static func hinge(_ fit: Fit, factory b: SIMD3<Double>, each: [Axis]) -> Int? {
+        var most = 1.0
+        var pose: Int?
+        for (i, without) in fit.without.enumerated() {
+            guard let w = without else { return i + 1 }
+            for a in 0..<3 where each[a] != .open && b[a] != 0 {
+                let taken: Double
+                switch each[a] {
+                case .none: taken = 0
+                case .factory(let sign): taken = Double(sign) * b[a]
+                default: taken = fit.offset[a]
+                }
+                let moved: Double = max(abs(w[a] - fit.offset[a]), abs(w[a] - taken)) / (abs(b[a]) / 2)
+                if moved > most { most = moved; pose = i + 1 }
+            }
+        }
+        return pose
     }
 
     /// What [fit] says about the [factory]'s offset (FactoryCalibration.accelBias), axis by axis: taken out already, there
@@ -539,7 +717,7 @@ public enum AccelCheck {
             + String(format: "%.2f deg at most; ", tiltDeg(c, gravity: fit.gravity))
             + String(format: "gravity %.4f m/s2 by the x axis; the y axis reads %+.3f %% and the z axis %+.3f %% against x; ",
                      fit.gravity, (fit.scaleY - 1) * 100, (fit.scaleZ - 1) * 100)
-            + String(format: "the positions are off the fit by %.4f m/s2 RMS, %.4f at worst (position %ld); %ld positions, an error in one magnified %.1f times. ",
+            + String(format: "the positions are off the fit by %.4f m/s2 RMS, %.4f at worst (position %ld); %ld positions, their errors magnified %.1f times. ",
                      fit.residualRms, fit.residualWorst, fit.worstPose, fit.poses, fit.magnified)
         if let d = fit.warmth {
             measured += String(format: "The sensor's temperature changed by %.1f degrees between them. ", d)
@@ -579,48 +757,68 @@ public enum AccelCheck {
         let largest: Int = (0..<3).max { abs(b[$0]) < abs(b[$1]) } ?? 0
         let none: [String] = (0..<3).filter { each[$0] == .none }.map { names[$0] }
         let there: [String] = (0..<3).filter { if case .factory = each[$0] { return true } else { return false } }.map { names[$0] }
-        let other: [String] = (0..<3).filter { each[$0] == .other }.map { names[$0] }
-        let unsaid: String = open.isEmpty ? ""
-            : " This says nothing by itself about \(list(open)): the factory's offset there is too small for a measurement this good to tell from none."
-        if !other.isEmpty || (!none.isEmpty && !there.isEmpty) {
-            let why: String = other.isEmpty ? "\(list(there)) read as the factory's and \(list(none)) as already corrected, which can't both be"
-                : "on \(list(other)) the offset is neither nothing nor the factory's in either sign"
-            return Verdict(kind: .neither, headline: "An offset, but not the factory's: don't apply the factory's",
-                           text: measured + "Neither: \(why). It may have changed since the factory or during the run, or be written in another order of axes. Don't apply the factory's offset. To see whether the measured one holds, run it again in different positions: the same ones would only repeat the same errors.")
+        let other: Bool = each.contains(.other)
+        // An axis too coarse to be told by itself can still rule out having no offset.
+        let beyond: [Bool] = (0..<3).map { abs(c[$0]) > t[$0] }
+        let findings: String = (0..<3).map { i -> String in
+            let good = String(format: "%.4f", t[i])
+            switch each[i] {
+            case .none: return "\(names[i]) has none larger than \(good)"
+            case .factory(let sign): return "\(names[i]) has the factory's, sign \(sign > 0 ? "+" : "-")"
+            case .other: return "\(names[i]) has one that is neither the factory's in either sign nor nothing"
+            case .open: return "\(names[i]) can't be told (good to \(good), the factory's there is \(String(format: "%.4f", abs(b[i]))))"
+                + (beyond[i] ? ", though it isn't nothing" : "")
+            }
+        }.joined(separator: "; ") + ". "
+        measured += "Axis by axis: " + findings
+        let skewed = "Another possible reason is that the sensor's axes aren't square to each other, which this doesn't allow for; more positions may then not help. "
+        if let i = hinge(fit, factory: b, each: each) {
+            return Verdict(kind: .tooUncertain, headline: "Not sure: the answer hangs on position \(i) alone",
+                           text: measured + "Too uncertain to tell: the answer hangs on position \(i). Without it the offset would read differently by more than half of the factory's, or couldn't be worked out, so if that one is bad the answer is wrong. Don't apply the factory's offset on this; take position \(i) again, or add positions unlike the others. \(skewed)")
+        }
+        // Said to be corrected on the axes that can be told, with an offset on one that can't: neither story holds.
+        let stray: [String] = there.isEmpty && !none.isEmpty ? (0..<3).filter { each[$0] == .open && beyond[$0] }.map { names[$0] } : []
+        if other || (!none.isEmpty && !there.isEmpty) || !stray.isEmpty {
+            return Verdict(kind: .neither, headline: "The offset doesn't match the factory's: don't apply the factory's",
+                           text: measured + "That is neither a corrected stream nor the factory's offset on every axis. It may have changed since the factory or during the run, or be written in another order of axes. Don't apply the factory's offset. To see whether the measured one holds, run it again in different positions: the same ones would only repeat the same errors.")
         }
         guard each[largest] != .open else {
             let tiny = abs(b[largest]) / 2 <= toleranceMin
             return Verdict(kind: .tooUncertain,
                            headline: tiny ? "Can't tell: the factory's offset is too small for this check to see"
-                               : "Not sure enough to tell. Run it again in more and different positions, on something firm",
+                               : "Not sure enough to tell. More and different positions may help, or the sensor's axes aren't square",
                            text: measured + (tiny ? "Can't tell: the factory's offset is too small on every axis for this check to see, and as small a gain if applied. Leave it unapplied."
-                               : "Too uncertain to tell: even on \(names[largest]), the factory's largest, the measurement isn't good to half the offset. Don't apply the factory's offset on this; run the check again in more and different positions, on something firm."))
+                               : "Too uncertain to tell: even on \(names[largest]), the factory's largest, the measurement isn't good to half the offset. Don't apply the factory's offset on this. More and different positions, on something firm, may settle it. \(skewed)"))
         }
+        let unsaid: String = open.isEmpty ? "" : " Nothing is said about \(list(open)): the factory's offset there is too small for a measurement this good."
         if there.isEmpty {
-            return Verdict(kind: .alreadyCorrected, headline: "The glasses' stream is already corrected (\(list(none))): nothing to apply",
-                           text: measured + "The stream is already corrected on \(list(none)): no offset there, and the factory's ruled out in either sign.\(unsaid) Applying the factory's offset would put an error in: don't.")
+            let most: Double = (0..<3).filter { each[$0] == .none }.map { t[$0] }.max() ?? 0
+            let size = String(format: "none larger than %.4f", most)
+            return Verdict(kind: .alreadyCorrected, headline: "The glasses' stream is already corrected on \(list(none)) (\(size) m/s²): nothing to apply",
+                           text: measured + "The stream is already corrected on \(list(none)): \(size) m/s2 was found there, and the factory's is ruled out in either sign.\(unsaid) Applying the factory's offset would put an error in: don't.")
         }
-        let signs: [Int] = (0..<3).map { i in
-            if case .factory(let s) = each[i] { return s }
-            return sign(measured: c[i], tolerance: t[i], factory: b[i]) ?? 0
+        // One axis alone reads as the factory's by chance too often when the offset drifts or the axes are out: in simulation
+        // nearly every wrong "not corrected" was z's alone, with y too coarse to say.
+        guard there.count > 1 else {
+            return Verdict(kind: .tooUncertain, headline: "Not sure: only \(list(there)) reads as the factory's, and one axis alone can be chance",
+                           text: measured + "Too uncertain to tell: only \(list(there)) reads as the factory's, and one axis alone can do that by chance. The factory's offset may well be in the stream, but don't apply it on this. More and different positions may settle it. \(skewed)")
         }
+        let signs: [Int] = each.map { if case .factory(let sign) = $0 { return sign } else { return 0 } }
         let shown: String = signs.map { $0 == 0 ? "?" : ($0 > 0 ? "+" : "-") }.joined(separator: " ")
-        var text = measured + "The stream is not corrected: the factory's offset is in it on \(list(there)), where a corrected stream is ruled out. Signs (x y z): \(shown).\(unsaid) "
-        let inferred: [String] = (0..<3).filter { each[$0] == .open && signs[$0] != 0 }.map { names[$0] }
-        if !inferred.isEmpty { text += "Given that the rest is uncorrected, the sign on \(list(inferred)) can still be told. " }
-        let unknown: [String] = (0..<3).filter { signs[$0] == 0 }.map { names[$0] }
-        if !unknown.isEmpty { text += "The sign on \(list(unknown)) isn't known (?). " }
+        let unknown: String = open.isEmpty ? "" : " The sign on \(list(open)) isn't known (?): the factory's offset there is too small for a measurement this good."
         return Verdict(kind: .matches(signs), headline: "Not corrected: the factory's offset is in the stream, signs x y z: \(shown)",
-                       text: text + apply(signs))
+                       text: measured + "The stream is not corrected: the factory's offset is in it on \(list(there)), where a corrected stream is ruled out. Signs (x y z): \(shown).\(unknown) " + apply(signs))
     }
 
+    /// What to do with signs [s]; an axis whose sign isn't known (0) is never given one.
     private static func apply(_ s: [Int]) -> String {
-        let told: [Int] = s.filter { $0 != 0 }
-        let where_ = "raw reading, before the head tracking's axis signs"
-        if told.allSatisfy({ $0 > 0 }) { return "Applying it as it is written is right on the axes told: subtract it from each \(where_)." }
-        if told.allSatisfy({ $0 < 0 }) { return "Applying it is right with its sign turned on the axes told: add it to each \(where_)." }
-        let each: String = zip(["x", "y", "z"], s).filter { $0.1 != 0 }.map { "\($0.1 > 0 ? "subtract" : "add") \($0.0)" }.joined(separator: ", ")
-        return "Applying it is right with mixed signs, on each \(where_): \(each). Mixed signs mean the factory's axes aren't the stream's, so a run in different positions should agree first."
+        let told: [(String, Int)] = Array(zip(["x", "y", "z"], s)).filter { $0.1 != 0 }
+        let on = "each raw reading, before the head tracking's axis signs"
+        let left: String = told.count == 3 ? "" : " What to do on \(list(zip(["x", "y", "z"], s).filter { $0.1 == 0 }.map { $0.0 })) isn't settled by this."
+        if told.allSatisfy({ $0.1 > 0 }) { return "Applying it as it is written is right on \(list(told.map { $0.0 })): subtract it there from \(on).\(left)" }
+        if told.allSatisfy({ $0.1 < 0 }) { return "Applying it is right with its sign turned on \(list(told.map { $0.0 })): add it there to \(on).\(left)" }
+        let each: String = told.map { "\($0.1 > 0 ? "subtract" : "add") \($0.0)" }.joined(separator: ", ")
+        return "Applying it is right with mixed signs, on \(on): \(each).\(left) Mixed signs mean the factory's axes aren't the stream's, so a run in different positions should agree first."
     }
 
     /// The names of [sides], in words.

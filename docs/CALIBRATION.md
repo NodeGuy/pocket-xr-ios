@@ -21,7 +21,9 @@ wasn't measured. So the fit is
 linear in its six unknowns: c' (the offset, times 1 + e on y and z), k (gravity) and e_y, e_z (the scales of y and z
 against x, whose own goes into the gravity). Which way each position points doesn't matter, and gravity is solved for.
 Axes out of square with each other are not modelled: they show in the residual and widen the error given, so the answer is
-then "too uncertain" rather than wrong. The log has every position's mean, so a fuller fit can be made from a report.
+then "too uncertain" rather than wrong. With 12 positions or more the log also has a fuller fit with nine unknowns, scales
+and angles both ("a fuller model for comparison only"): its offset, scales, three cross terms, residual and conditioning.
+No verdict comes from it. The log has every position's mean too, so any other fit can be made from a report.
 
 The sums are in `Sources/PocketXRCore/AccelCheck.swift`, the run in `App/Space/AccelCheckRun.swift`. **Nothing is sent to
 the glasses**: it listens to the sensor stream the head tracking already has, and the tracking carries on unchanged. Taps
@@ -32,18 +34,39 @@ on the glasses are ignored while it runs.
 1. Take the glasses off and leave them plugged in for ten minutes: off the face they cool, and the offset moves with the
    temperature. This also gives the factory calibration time to be read.
 2. Settings, under the Eye video probe: "Accelerometer check".
-3. Rest them still on something firm, 3 seconds each, in **12 positions**: upright as worn, upside down, lenses up, lenses
-   down on a soft cloth, right end up, left end up, then six leaning in between, each a different way. Let go of them. The
+3. Rest them still on something firm, 3 seconds each, in **14 positions**: upright as worn, upside down, lenses up, lenses
+   down on a soft cloth, right end up, left end up, then eight leaning in between, each a different way. Let go of them. The
    phone taps as each is taken and says which sides are still missing.
 4. If it says a position fits worst, rest the glasses that way again: within 25 degrees of one already taken, a new one
-   takes its place.
-5. Press "Finish the accelerometer check" (it ends by itself at 18 positions or 5 minutes), then send the report.
+   takes its place. It asks once for each position: one still off the second time is not the one at fault.
+5. Press "Finish the accelerometer check" (it ends by itself at 18 positions or 8 minutes), then send the report.
 
-**No verdict is given on fewer than 10 positions or with one of the six sides missing.** Six positions fit any six
-unknowns exactly, so only the ones beyond them check anything. In simulation (20,000 runs a case, scales up to 0.5 % out,
-positions 10 to 20 degrees off, with and without 0.01 m/s2 of drift) 12 gave the right answer on y and z in over 99.9 % of
-runs; 10 with that drift left four in ten too uncertain; wrong answers were 0.03 % at most in any case, one bad position
-included.
+**No verdict is given on fewer than 12 positions or with one of the six sides missing.** Six positions fit any six
+unknowns exactly, so only the ones beyond them check anything, and with few of those one bad position bends the fit to
+itself and hardly shows. So the fit is also made again without each position in turn: if y or z then moves by more than
+half of the factory's offset, or the rest are too alike to fit, the answer hangs on that one position and is "too
+uncertain". "Not corrected" also needs two axes to read as the factory's, as one alone can by chance.
+
+In simulation (20,000 runs a case, for a stream with the factory's offset in it / a corrected one; the rest is "too
+uncertain" or "doesn't match"):
+
+| Case | Right with 12 | Right with 14 | Wrong at most |
+|---|---|---|---|
+| Clean, scales up to 0.5 % out | 98 / 98 % | 99.9 / 99.9 % | 0 |
+| The offset drifts by 0.01 m/s2 over the run | 43 / 80 % | 66 / 61 % | 0 |
+| It steps by 0.01 | 16 / 61 % | 30 / 75 % | 0 |
+| One position 0.03 to 0.05 off | 21 / 35 % | 28 / 47 % | 0 |
+| The same, retaken when asked | 84 / 88 % | 97 / 98 % | 0 |
+| Axes up to 0.1 % out of square | 23 / 60 % | 33 / 78 % | 0 |
+| Up to 0.3 % | 1 / 6 % | 2 / 9 % | 0 |
+| Up to 0.1 % out of square, drift and a slight bend in the readings together | 1 / 22 % | 3 / 38 % | 0.005 % |
+| It steps by 0.02 | 4 / 9 % | 6 / 15 % | **0.2 %** |
+| Readings bent by 0.2 % at 1 g | 0 / 0 % | 0 / 0 % | **0.7 %** |
+
+So "too uncertain" is a likely answer, not a fault of the wearer's, when the sensor's axes are out of square: the readings
+then don't lie on the shape fitted, every position is off it by up to 0.01 m/s2 or more, and more positions help little.
+The fuller fit in the log shows it. A drift or a step comes from the glasses cooling, hence the ten minutes. The last two
+cases are where a wrong answer is not as rare as it should be: neither is corrected for.
 
 It also ends when the sensor stream stops; whether the glasses stop it when they are taken off and their screen goes dark
 is not known.
@@ -57,19 +80,19 @@ off the fit, the change of temperature between them (3 degrees or more is warned
 | Verdict | Meaning |
 |---|---|
 | Not enough | Too few positions, or a side missing. No answer. |
-| Already corrected | No offset on the axes named. The factory's must not be applied. |
-| The factory's offset is in it, signs + + + | Not corrected. Subtract it from the raw readings. |
-| ... signs - - - | Not corrected, written the other way: add it. |
+| Already corrected on ..., none larger than ... | No offset beyond that on the axes named, and none seen on the others. The factory's must not be applied. |
+| The factory's offset is in it, signs ? + + | Not corrected. Subtract it from the raw readings on the axes with a sign. |
+| ... signs ? - - | Not corrected, written the other way: add it. |
 | ... mixed signs | The factory's axes are not the stream's. A run in different positions should agree before it is used. |
-| ... a ? among the signs | That axis's sign isn't known. |
-| Neither | An offset, but not the factory's. The factory's must not be applied. |
-| Too uncertain, or can't tell | Run it again in more and different positions, on something firm. |
+| ... a ? among the signs | That axis's sign isn't known, and nothing is said about applying it there. |
+| Doesn't match the factory's | An offset that isn't the factory's, or the factory's on one axis and none on another; the text goes axis by axis. The factory's must not be applied. |
+| Too uncertain, or can't tell | The text says why: it hangs on one position (take that one again), only one axis agrees, or the error is too large. Run it again in different positions, on something firm; if the fuller fit shows axes out of square, that won't help. |
 
 Each axis is judged by itself. It counts as good to Student's t for the positions to spare (99.7 %) times its standard
 error, and never better than 0.004 m/s2. It can tell "nothing" from "the factory's" only when that is under half the
-factory's offset there, and the sign only when it is under the whole of it. **On this 1S that leaves x (0.0067) out**: the
-check can't say by itself whether x is corrected, only give its sign once y and z are found uncorrected, and the text says
-so. The signs are on the sensor's raw axes, before `HeadFusion`'s.
+factory's offset there, and gives a sign only then. **On this 1S that leaves x (0.0067) out**: the check can't say whether
+x is corrected or in which sign, so x is normally "?", and the text says so. The signs are on the sensor's raw axes,
+before `HeadFusion`'s.
 
 A second run in the same positions is no confirmation: the same errors give the same wrong answer. Use different ones.
 

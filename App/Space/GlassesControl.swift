@@ -97,6 +97,9 @@ final class GlassesControl {
     /// Build 29: the glasses' factory calibration, once a control link has read it (SettingsControl.readCalibrationIfDue).
     var factoryCalibration: FactoryCalibration? { control?.factoryCalibration }
 
+    /// Build 43: one was read but not kept (SettingsControl.factoryCalibrationDropped).
+    var factoryCalibrationDropped: Bool { control?.factoryCalibrationDropped ?? false }
+
     /// The control link was started for the One family (host render's glasses).
     var isOne: Bool { control != nil && one }
 

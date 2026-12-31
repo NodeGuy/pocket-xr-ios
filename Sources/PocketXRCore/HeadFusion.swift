@@ -938,6 +938,35 @@ struct StaticDetector {
     }
 }
 
+/// Build 43: what a reading of gravity as the sensor stream opens may do to the kind of glasses in use. The kind decides
+/// what the control link sends them (an Aura's settings or a One's), so gravity alone must not turn a One into an Aura:
+/// a One lying upside down reads just as an Aura worn upright, and the stream reopens whenever its cable or network does.
+public enum AxesRuling: Equatable, Sendable {
+    /// Gravity gave no answer (moving, or on their side): the kind in use stays.
+    case untold
+    /// Gravity reads like the kind in use.
+    case agrees
+    /// It doesn't, but the wearer picked the kind.
+    case picked
+    /// It doesn't, but the accelerometer check runs or has run in this run of the app: the glasses are, or were left, any way
+    /// up.
+    case checked
+    /// It reads like an Aura, but these were already known for a One in this run of the app (picked, or gravity said so).
+    case knownOne
+    case change(HeadFusion.Axes)
+
+    /// [guess]: what gravity says. [inUse]: the kind in use. [picked]: the wearer chose it. [checked]: the accelerometer check
+    /// has been started in this run of the app. [knownOne]: a One was picked, or read by gravity, in this run of the app.
+    public static func of(guess: HeadFusion.Axes?, inUse: HeadFusion.Axes, picked: Bool, checked: Bool, knownOne: Bool) -> AxesRuling {
+        guard let guess else { return .untold }
+        if guess == inUse { return .agrees }
+        if picked { return .picked }
+        if checked { return .checked }
+        if guess == .aura && knownOne { return .knownOne }
+        return .change(guess)
+    }
+}
+
 /// 0.1.1: the glasses' axes from their first quarter second of raw reports (HeadFusion.axes(fromRawAccel:)): the mean
 /// of the accelerometer, so one jolt does not decide it.
 public struct AxesGuess: Sendable {

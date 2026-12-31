@@ -105,7 +105,7 @@ final class Build43Tests: XCTestCase {
 
     func testTheOffsetComesBackFromTheStreamWithScalesOut() throws {
         let truth = SIMD3(factory[0], factory[1], factory[2])
-        for (n, g, seed) in [(10, 9.79, 1), (12, 9.81, 2), (14, 9.83, 3)] as [(Int, Double, UInt64)] {
+        for (n, g, seed) in [(12, 9.79, 1), (13, 9.81, 2), (14, 9.83, 3)] as [(Int, Double, UInt64)] {
             let scale = SIMD3(1.0, 1.004, 0.997)
             let f = run(Array(sides.prefix(n)), offset: truth, gravity: g, scale: scale, seed: seed)
             XCTAssertEqual(f.poses.count, n)
@@ -118,7 +118,7 @@ final class Build43Tests: XCTestCase {
             XCTAssertEqual(fit.spare, n - 6)
             XCTAssertTrue(fit.enough)
             XCTAssertNil(AccelCheck.refusal(f.poses))
-            XCTAssertEqual(verdict(fit).kind, .matches([1, 1, 1]))
+            XCTAssertEqual(verdict(fit).kind, .matches([0, 1, 1]))
         }
     }
 
@@ -236,6 +236,8 @@ final class Build43Tests: XCTestCase {
         let fit = try XCTUnwrap(AccelCheck.fit(poses(sides, off: [0, 0, 0, 0, 0.05])))
         XCTAssertEqual(fit.worstPose, 5)
         XCTAssertEqual(AccelCheck.retake(fit), 5)
+        XCTAssertEqual(AccelCheck.retake(fit, again: [2]), 5)
+        XCTAssertNil(AccelCheck.retake(fit, again: [5]), "asked for once only")
         XCTAssertNil(AccelCheck.retake(try XCTUnwrap(AccelCheck.fit(poses(sides)))), "all fit")
         let seven = try XCTUnwrap(AccelCheck.fit(poses(Array(sides.prefix(7)), off: [0, 0, 0, 0, 0.2])))
         XCTAssertNil(AccelCheck.retake(seven), "one to spare can't say which")
@@ -275,6 +277,15 @@ final class Build43Tests: XCTestCase {
         XCTAssertEqual(AccelCheck.sides(AccelCheck.Side.all.filter { $0.axis != 2 }, .one), "upside down, upright as worn, right end up or left end up")
         XCTAssertTrue(AccelCheck.missing(poses(sides)).isEmpty)
         XCTAssertEqual(AccelCheck.missing([]).count, 6)
+    }
+
+    func testAPlaceIsASideOnlyWithin25Degrees() {
+        let place: (SIMD3<Double>) -> String = { AccelCheck.place(self.poses([$0])[0], .one) }
+        let up = AccelCheck.Side(axis: 2, positive: true).name(.one)
+        let end = AccelCheck.Side(axis: 0, positive: false).name(.one)
+        XCTAssertEqual(place(SIMD3(0, 0, 1)), up)
+        XCTAssertEqual(place(SIMD3(-tan(24 * Double.pi / 180), 0, 1)), up)
+        XCTAssertEqual(place(SIMD3(-tan(26 * Double.pi / 180), 0, 1)), "leaning, between \(up) and \(end)")
     }
 
     // MARK: the pose finder
@@ -332,6 +343,15 @@ final class Build43Tests: XCTestCase {
             rig.rest(0.5)
             XCTAssertEqual(rig.finder.poses.count, 1)
         }
+    }
+
+    /// One temperature that isn't a number is left out, not the run's temperature with it.
+    func testABadTemperatureIsLeftOut() throws {
+        var finder = AccelPoseFinder()
+        for i in 0..<4000 {
+            finder.add(ImuSample(timestampNs: UInt64(i + 1) * 1_000_000, gyro: .zero, accel: SIMD3(0, 0, 9.81), temperature: i % 1000 == 700 ? .nan : 31))
+        }
+        XCTAssertEqual(try XCTUnwrap(finder.poses.first?.temperature), 31, accuracy: 1e-9)
     }
 
     func testAPoseNeedsThreeStillSeconds() {
@@ -403,48 +423,79 @@ final class Build43Tests: XCTestCase {
     // MARK: the verdict
 
     func testNotEnoughSaysWhatIsMissing() {
-        let few = verdict(made(.zero, poses: 9))
+        let few = verdict(made(.zero, poses: 11))
         XCTAssertEqual(few.kind, .notEnough)
-        XCTAssertTrue(few.headline.contains("9 of at least 10 positions"), few.headline)
+        XCTAssertTrue(few.headline.contains("11 of at least 12 positions"), few.headline)
         let side = verdict(made(.zero, missing: [.init(axis: 0, positive: true), .init(axis: 1, positive: true)]))
         XCTAssertEqual(side.kind, .notEnough)
         XCTAssertTrue(side.headline.contains("none with the glasses right end up or upside down"), side.headline)
         XCTAssertFalse(side.text.contains("already corrected"), side.text)
-        XCTAssertEqual(verdict(made(.zero, poses: 9), []).kind, .notEnough, "before the factory's value matters")
+        XCTAssertEqual(verdict(made(.zero, poses: 11), []).kind, .notEnough, "before the factory's value matters")
     }
 
     func testAlreadyCorrectedNamesTheAxisThatCantBeTold() {
         let v = verdict(made(SIMD3(0.001, -0.002, 0.001)))
         XCTAssertEqual(v.kind, .alreadyCorrected)
-        XCTAssertTrue(v.text.contains("already corrected on y and z"), v.text)
-        XCTAssertTrue(v.text.contains("says nothing by itself about x"), v.text)
+        XCTAssertTrue(v.headline.contains("already corrected on y and z (none larger than 0.0040"), v.headline)
+        XCTAssertTrue(v.text.contains("none larger than 0.0040"), v.text)
+        XCTAssertTrue(v.text.contains("Nothing is said about x"), v.text)
+        XCTAssertFalse(v.text.contains("no offset there"), v.text)
         XCTAssertTrue(v.text.contains("a tilt of 0.14 deg at most"), v.text)
         XCTAssertTrue(v.text.contains("12 positions"), v.text)
         XCTAssertTrue(v.text.contains("the y axis reads +0.100 % and the z axis -0.200 % against x"), v.text)
     }
 
-    func testEachOfTheEightSigns() {
+    /// "Nothing to apply" is never said over an axis that has an offset, even one too coarse to tell which.
+    func testAnAxisWithAnOffsetIsNeverCalledCorrected() {
+        for x in [0.0067, -0.0067, 0.02] {
+            let v = verdict(made(SIMD3(x, 0, 0)))
+            XCTAssertEqual(v.kind, .neither, "\(x)")
+            XCTAssertFalse((v.headline + v.text).contains("already corrected"), v.text)
+            XCTAssertFalse((v.headline + v.text).contains("nothing to apply"), v.text)
+            XCTAssertTrue(v.text.contains(abs(x) > 0.01 ? "x has one that is neither" : "x can't be told"), v.text)
+            XCTAssertEqual(v.text.contains("though it isn't nothing"), abs(x) < 0.01, v.text)
+        }
+    }
+
+    /// The factory's x here is under twice the least tolerance: its sign is never given, whatever x reads.
+    func testEachSignButXs() {
         for x in [1, -1] { for y in [1, -1] { for z in [1, -1] {
             let c = SIMD3(factory[0] * Double(x) + 0.001, factory[1] * Double(y) - 0.001, factory[2] * Double(z) + 0.001)
-            XCTAssertEqual(verdict(made(c)).kind, .matches([x, y, z]))
+            let v = verdict(made(c))
+            XCTAssertEqual(v.kind, .matches([0, y, z]))
+            XCTAssertTrue(v.text.contains("The sign on x isn't known"), v.text)
+            XCTAssertFalse(v.text.contains("subtract x") || v.text.contains("add x"), v.text)
         } } }
         let b = SIMD3(factory[0], factory[1], factory[2])
-        XCTAssertTrue(verdict(made(b)).text.contains("subtract it from each raw reading"))
-        XCTAssertTrue(verdict(made(b)).text.contains("the sign on x can still be told"))
-        XCTAssertTrue(verdict(made(-b)).text.contains("add it to each raw reading"))
-        let mixed = verdict(made(b * SIMD3(1, -1, -1))).text
-        XCTAssertTrue(mixed.contains("subtract x, add y, add z"), mixed)
+        let plus = verdict(made(b))
+        XCTAssertTrue(plus.headline.contains("? + +"), plus.headline)
+        XCTAssertTrue(plus.text.contains("right on y and z: subtract it there from each raw reading"), plus.text)
+        XCTAssertTrue(plus.text.contains("What to do on x isn't settled"), plus.text)
+        XCTAssertTrue(verdict(made(-b)).text.contains("on y and z: add it there to each raw reading"))
+        let mixed = verdict(made(b * SIMD3(1, 1, -1))).text
+        XCTAssertTrue(mixed.contains("subtract y, add z."), mixed)
+        // The review's: x read as next to nothing came out "+".
+        XCTAssertEqual(verdict(made(SIMD3(0.0005, factory[1], factory[2]), sigma: SIMD3(0.00135, 0.0003, 0.0003))).kind, .matches([0, 1, 1]))
+        // Where all three are large enough, all three are told.
+        for s in [[1, 1, 1], [-1, 1, -1]] {
+            let c = SIMD3(0.02 * Double(s[0]), 0.02 * Double(s[1]), 0.03 * Double(s[2]))
+            XCTAssertEqual(verdict(made(c), [0.02, 0.02, 0.03]).kind, .matches(s))
+        }
     }
 
     func testAnAxisThatCantBeToldHasNoSign() {
         let b = SIMD3(factory[0], factory[1], factory[2])
-        // 4.8 standard errors with 12 poses: x and y good to 0.0072, not to x's 0.0067 nor to half of y's 0.0120; z is.
+        // 4.8 standard errors with 12 poses: x and y good to 0.0072, not to half of y's 0.0120; z is.
+        // With only z left to go by, no answer: one axis alone can be chance.
         let v = verdict(made(b, sigma: SIMD3(0.0015, 0.0015, 0.0005)))
-        XCTAssertEqual(v.kind, .matches([0, 1, 1]))
-        XCTAssertTrue(v.text.contains("Signs (x y z): ? + +"), v.text)
-        XCTAssertTrue(v.text.contains("The sign on x isn't known"), v.text)
-        XCTAssertFalse(v.text.contains("subtract x"), v.text)
-        XCTAssertFalse(v.text.contains("likel"), v.text)
+        XCTAssertEqual(v.kind, .tooUncertain)
+        XCTAssertTrue(v.headline.contains("only z reads as the factory's"), v.headline)
+        // Two are enough, and the third keeps its "?".
+        let two = verdict(made(SIMD3(0.02, 0.02, 0.03), sigma: SIMD3(0.0003, 0.0025, 0.0003)), [0.02, 0.02, 0.03])
+        XCTAssertEqual(two.kind, .matches([1, 0, 1]))
+        XCTAssertTrue(two.text.contains("Signs (x y z): + ? +"), two.text)
+        XCTAssertTrue(two.text.contains("The sign on y isn't known"), two.text)
+        XCTAssertFalse(two.text.contains("likel"), two.text)
     }
 
     func testNeither() {
@@ -454,7 +505,9 @@ final class Build43Tests: XCTestCase {
         // z the factory's and y nothing: both can't be.
         let split = verdict(made(SIMD3(0.003, 0, factory[2])))
         XCTAssertEqual(split.kind, .neither)
-        XCTAssertTrue(split.text.contains("z read as the factory's and y as already corrected"), split.text)
+        XCTAssertTrue(split.headline.contains("doesn't match the factory's"), split.headline)
+        XCTAssertTrue(split.text.contains("y has none larger than 0.0040"), split.text)
+        XCTAssertTrue(split.text.contains("z has the factory's, sign +"), split.text)
         XCTAssertTrue(split.text.contains("the same ones would only repeat the same errors"), split.text)
     }
 
@@ -463,10 +516,140 @@ final class Build43Tests: XCTestCase {
         let v = verdict(made(.zero, sigma: SIMD3(repeating: 0.004)))
         XCTAssertEqual(v.kind, .tooUncertain)
         XCTAssertTrue(v.text.contains("even on z, the factory's largest"), v.text)
+        XCTAssertTrue(v.text.contains("aren't square to each other"), v.text)
+        XCTAssertTrue(v.text.contains("more positions may then not help"), v.text)
         // Fewer poses to spare, a wider tolerance on the same standard error.
-        let edge = SIMD3<Double>(repeating: 0.0017)
-        XCTAssertEqual(verdict(made(.zero, sigma: edge, poses: 12)).kind, .alreadyCorrected)
-        XCTAssertEqual(verdict(made(.zero, sigma: edge, poses: 10)).kind, .tooUncertain)
+        let edge = SIMD3<Double>(repeating: 0.0022)
+        XCTAssertEqual(verdict(made(.zero, sigma: edge, poses: 14)).kind, .alreadyCorrected)
+        XCTAssertEqual(verdict(made(.zero, sigma: edge, poses: 12)).kind, .tooUncertain)
+    }
+
+    func testAnAnswerThatHangsOnOnePositionIsNotGiven() {
+        var fit = made(SIMD3(0, factory[1], factory[2]))
+        fit.without = [SIMD3<Double>?](repeating: fit.offset, count: 12)
+        XCTAssertEqual(verdict(fit).kind, .matches([0, 1, 1]))
+        // x can't be told anyway, so it moving is nothing; y moving by under half of the factory's is as well.
+        fit.without[2] = SIMD3(0.05, factory[1] - 0.0059, factory[2])
+        XCTAssertEqual(verdict(fit).kind, .matches([0, 1, 1]))
+        fit.without[4] = SIMD3(0, factory[1] - 0.0061, factory[2])
+        fit.without[6] = SIMD3(0, factory[1], factory[2] + 0.02)
+        let v = verdict(fit)
+        XCTAssertEqual(v.kind, .tooUncertain)
+        XCTAssertTrue(v.headline.contains("hangs on position 7 alone"), "the one that moves it most: " + v.headline)
+        XCTAssertTrue(v.text.contains("take position 7 again"), v.text)
+        // The rest too alike to fit: the answer hangs on it all the same.
+        fit.without = [SIMD3<Double>?](repeating: fit.offset, count: 12)
+        fit.without[10] = nil
+        XCTAssertEqual(verdict(fit).kind, .tooUncertain)
+        XCTAssertTrue(verdict(fit).headline.contains("position 11"), verdict(fit).headline)
+    }
+
+    func testLeavingOutAPoseTheFitNeedsGivesNothing() throws {
+        // Ten in one plane and one at each end off it: x's scale and offset can be told only while both ends are there.
+        let flat: [SIMD3<Double>] = (0..<10).map { SIMD3(0, cos(Double($0) * Double.pi / 5), sin(Double($0) * Double.pi / 5)) }
+        let fit = try XCTUnwrap(AccelCheck.fit(poses(flat + [SIMD3(1, 0, 0), SIMD3(-1, 0, 0)])))
+        XCTAssertEqual(fit.without.count, 12)
+        XCTAssertTrue(fit.without.prefix(10).allSatisfy { $0 != nil })
+        XCTAssertNil(fit.without[10])
+        XCTAssertNil(fit.without[11])
+        XCTAssertEqual(verdict(fit).kind, .tooUncertain, "though it fits exactly")
+        XCTAssertTrue(try XCTUnwrap(AccelCheck.fit(poses(Array(sides.prefix(11))))).without.isEmpty, "no verdict to guard")
+    }
+
+    /// The review's first finding: one bad position gave confident wrong answers.
+    func testOneBadPositionGivesNoWrongAnswer() {
+        var noise = Noise(state: 12)
+        for i in 0..<3000 {
+            let corrected = i % 2 == 0
+            let truth: SIMD3<Double> = corrected ? .zero : SIMD3(factory[0], factory[1], factory[2])
+            var off = (0..<12).map { _ in noise.gauss() * 0.0006 }
+            off[i % 12] = (0.03 + 0.02 * noise.uniform()) * (noise.uniform() < 0.5 ? -1 : 1)
+            guard let fit = AccelCheck.fit(poses(Array(sides.prefix(12)), offset: truth, off: off)) else { return XCTFail("no fit") }
+            switch verdict(fit).kind {
+            case .alreadyCorrected: XCTAssertTrue(corrected, "run \(i)")
+            case .matches(let s):
+                XCTAssertFalse(corrected, "run \(i)")
+                XCTAssertFalse(s.contains(-1), "run \(i): \(s)")
+            default: break
+            }
+        }
+    }
+
+    // MARK: the fuller fit
+
+    /// Readings through axes out of square: a = S d g + c, S symmetric.
+    private func skewed(_ list: [SIMD3<Double>], _ c: SIMD3<Double>, xy: Double, xz: Double, yz: Double, scale: SIMD3<Double>) -> [AccelPose] {
+        list.map { d in
+            let u: SIMD3<Double> = d / (d * d).sum().squareRoot() * 9.81
+            let a = SIMD3<Double>(scale.x * u.x + xy * u.y + xz * u.z, xy * u.x + scale.y * u.y + yz * u.z, xz * u.x + yz * u.y + scale.z * u.z)
+            return AccelPose(accel: a + c, accelSd: SIMD3(repeating: 0.017), gyro: .zero, samples: 2500, seconds: 2.5)
+        }
+    }
+
+    func testTheFullerFitFindsAxesOutOfSquare() throws {
+        let c = SIMD3(0.0067, -0.0120, 0.0201)
+        let p = skewed(sides, c, xy: 0.002, xz: -0.001, yz: 0.003, scale: SIMD3(1, 1.004, 0.997))
+        let f = try XCTUnwrap(AccelCheck.fuller(p))
+        check(f.offset, c, 1e-6, "exact data, exact offset")
+        XCTAssertEqual(f.scaleY, 1.004, accuracy: 2e-5)
+        XCTAssertEqual(f.scaleZ, 0.997, accuracy: 2e-5)
+        // The angle between two axes takes a share of the cross term from each: twice S's.
+        XCTAssertEqual(f.xy, 0.004, accuracy: 3e-5)
+        XCTAssertEqual(f.xz, -0.002, accuracy: 3e-5)
+        XCTAssertEqual(f.yz, 0.006, accuracy: 3e-5)
+        XCTAssertEqual(f.gravity, 9.81, accuracy: 1e-3)
+        XCTAssertLessThan(f.residualWorst, 1e-6)
+        let plain = try XCTUnwrap(AccelCheck.fit(p))
+        XCTAssertGreaterThan(plain.residualWorst, 0.004, "the verdict's model can't take it")
+        let line = try XCTUnwrap(AccelCheck.fullerLine(p))
+        XCTAssertTrue(line.contains("for comparison only"), line)
+        XCTAssertTrue(line.contains("x and y +0.399"), line)
+    }
+
+    func testTheFullerFitsErrorIsTheErrorMade() throws {
+        var noise = Noise(state: 31)
+        var square = 0.0
+        var said = 0.0
+        for _ in 0..<400 {
+            let f = try XCTUnwrap(AccelCheck.fuller(poses(sides, off: sides.map { _ in noise.gauss() * 0.003 })))
+            let s = try XCTUnwrap(f.sigma)
+            square += (f.offset * f.offset).sum()
+            said += (s * s).sum()
+        }
+        XCTAssertEqual((said / square).squareRoot(), 1, accuracy: 0.12)
+    }
+
+    func testTheFullerFitSaysWhenItCantBeMade() {
+        XCTAssertNil(AccelCheck.fuller(poses(Array(sides.prefix(11)))))
+        XCTAssertNil(AccelCheck.fullerLine(poses(Array(sides.prefix(11)))))
+        // Six square sides twice over: nothing between them tells the angles.
+        let square: [SIMD3<Double>] = [SIMD3(1, 0, 0), SIMD3(-1, 0, 0), SIMD3(0, 1, 0), SIMD3(0, -1, 0), SIMD3(0, 0, 1), SIMD3(0, 0, -1)]
+        let line = AccelCheck.fullerLine(poses(square + square)) ?? ""
+        XCTAssertTrue(line.contains("no solution") || line.contains("too alike"), line)
+    }
+
+    // MARK: the kind of glasses
+
+    func testGravityAloneNeverTurnsAKnownOneIntoAnAura() {
+        func ruling(_ guess: HeadFusion.Axes?, _ inUse: HeadFusion.Axes, picked: Bool = false, checked: Bool = false, knownOne: Bool = false) -> AxesRuling {
+            AxesRuling.of(guess: guess, inUse: inUse, picked: picked, checked: checked, knownOne: knownOne)
+        }
+        // A fresh start is as it was: gravity decides, unless the wearer has.
+        XCTAssertEqual(ruling(.aura, .one), .change(.aura))
+        XCTAssertEqual(ruling(.one, .aura), .change(.one))
+        XCTAssertEqual(ruling(.one, .one), .agrees)
+        XCTAssertEqual(ruling(nil, .one), .untold)
+        XCTAssertEqual(ruling(.aura, .one, picked: true), .picked)
+        // Known for a One, then upside down as the stream reopens.
+        XCTAssertEqual(ruling(.aura, .one, knownOne: true), .knownOne)
+        XCTAssertEqual(ruling(.one, .aura, knownOne: true), .change(.one), "back to the One is allowed")
+        // Once the accelerometer check has run, no way.
+        XCTAssertEqual(ruling(.aura, .one, checked: true), .checked)
+        XCTAssertEqual(ruling(.one, .aura, checked: true), .checked)
+        XCTAssertEqual(ruling(.one, .one, checked: true), .agrees)
+        for picked in [false, true] { for checked in [false, true] {
+            XCTAssertNotEqual(ruling(.aura, .one, picked: picked, checked: checked, knownOne: true), .change(.aura))
+        } }
     }
 
     func testNoFactoryValue() {
@@ -492,6 +675,8 @@ final class Build43Tests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(AccelCheck.fit(poses(sides))).warmth ?? 0, 1.3, accuracy: 1e-9)
         var some = poses(sides)
         some[3].temperature = nil
+        XCTAssertEqual(try XCTUnwrap(AccelCheck.fit(some)).warmth ?? 0, 1.3, accuracy: 1e-9, "from those that have one")
+        for i in some.indices { some[i].temperature = nil }
         XCTAssertNil(try XCTUnwrap(AccelCheck.fit(some)).warmth)
     }
 

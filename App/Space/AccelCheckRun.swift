@@ -12,14 +12,14 @@ import UIKit
 ///
 /// Taps on the glasses are ignored while it runs (Probe.sampleWatch), as handling them would recentre the view.
 ///
-/// It ends after 5 minutes, at 18 poses, on a second press, when the sensor stream stops, or when the app goes to the
+/// It ends after 8 minutes, at 18 poses, on a second press, when the sensor stream stops, or when the app goes to the
 /// background; each end gives the verdict on what it has, which with too few poses or a side missing is that there is none.
 @MainActor
 final class AccelCheckRun: ObservableObject {
     static let shared = AccelCheckRun()
 
     /// The longest it runs, s.
-    private static let runS = 300.0
+    private static let runS = 480.0
 
     @Published private(set) var running = false
     /// A short line for the phone: what the check needs next, then what it found.
@@ -34,6 +34,8 @@ final class AccelCheckRun: ObservableObject {
     /// as unplugging the glasses' control link may take it away before the end.
     private var factoryRead = false
     private var factory: [Double]?
+    /// One was read but not kept, as there was nothing in it the app uses.
+    private var factoryDropped = false
     private var timer: Timer?
     private var observers = [NSObjectProtocol]()
 
@@ -74,6 +76,7 @@ final class AccelCheckRun: ObservableObject {
         takenSaid = 0
         factoryRead = false
         factory = nil
+        factoryDropped = false
         let now = ProcessInfo.processInfo.systemUptime
         startedAt = now
         AppLog.line("accel check: start: up to \(Int(Self.runS)) s or \(AccelPoseFinder.posesMax) poses. Nothing is sent to the glasses: it only listens to "
@@ -108,7 +111,9 @@ final class AccelCheckRun: ObservableObject {
     }
 
     private func lookForFactory() {
-        guard !factoryRead, let cal = GlassesControl.shared.factoryCalibration else { return }
+        guard !factoryRead else { return }
+        if GlassesControl.shared.factoryCalibrationDropped { factoryDropped = true }
+        guard let cal = GlassesControl.shared.factoryCalibration else { return }
         factoryRead = true
         factory = cal.accelBias
     }
@@ -146,23 +151,36 @@ final class AccelCheckRun: ObservableObject {
         }
         let missing = AccelCheck.missing(r.poses)
         let axes = self.axes
+        let fit = AccelCheck.fit(r.poses)
         if !missing.isEmpty {
             lines.append(String(format: L("Still needed: %@"), missing.map { L($0.name(axes)) }.joined(separator: ", ")))
         } else if count < AccelCheck.posesForVerdict {
             lines.append(String(format: L("All six sides are in. Still needed: %ld more, leaning in between"), AccelCheck.posesForVerdict - count))
-        } else if count < AccelCheck.posesAdvised {
-            lines.append(String(format: L("Enough to finish; %ld more would make it surer"), AccelCheck.posesAdvised - count))
         } else {
-            lines.append(L("Enough: finish the check"))
+            lines.append(enough(count, fit))
         }
-        if let fit = AccelCheck.fit(r.poses) {
+        if let fit {
             lines.append(String(format: fit.enough ? L("Offset: %@ m/s²") : L("Offset so far, not an answer yet: %@ m/s²"), AccelCheck.show(fit.offset)))
-            if let n = AccelCheck.retake(fit), r.poses.indices.contains(n - 1) {
-                lines.append(String(format: L("Position %ld (mostly %@) fits worst; rest the glasses that way again to retake it"), n,
-                                    L(AccelCheck.nearest(r.poses[n - 1]).name(axes))))
+            if let n = AccelCheck.retake(fit, again: r.again), r.poses.indices.contains(n - 1) {
+                lines.append(String(format: L("Position %ld (%@) fits worst; rest the glasses that way again to retake it"), n,
+                                    L(AccelCheck.place(r.poses[n - 1], axes))))
             }
         }
         return lines.joined(separator: "\n")
+    }
+
+    /// Whether to finish now, with every side in and as many poses as a verdict takes: by what the verdict would be.
+    private func enough(_ count: Int, _ fit: AccelCheck.Fit?) -> String {
+        let kind = fit.map { AccelCheck.verdict($0, factory: factory, axes: axes).kind }
+        guard let kind, kind != .notEnough, kind != .tooUncertain else {
+            // Too uncertain with this many: likely the sensor's axes, which the log's fuller fit shows.
+            return kind == .tooUncertain && count >= AccelCheck.posesEnough
+                ? L("Not sure yet, and more positions may not change that: finishing is fine, the log will be read")
+                : L("Not sure yet: more positions, unlike the others, would help")
+        }
+        return count < AccelCheck.posesAdvised
+            ? String(format: L("Enough to finish; %ld more would make it surer"), AccelCheck.posesAdvised - count)
+            : L("Enough: finish the check")
     }
 
     /// Ends the check for [why], with the fit and the verdict on the poses taken.
@@ -184,12 +202,14 @@ final class AccelCheckRun: ObservableObject {
         KeepAwake.settle()
         AppLog.line("accel check: ended: \(why); \(poses.count) poses")
         if !factoryRead {
-            AppLog.line("accel check: no factory calibration is kept from this run, so there is no factory offset to compare with. Either it wasn't read, or it was and had neither a gyro matrix nor a display orientation: the lines starting \"settings: factory calibration\" say which")
+            AppLog.line("accel check: no factory offset to compare with: the glasses' factory calibration "
+                        + (factoryDropped ? "was read, but not kept, as it had neither a gyro matrix nor a display orientation" : "wasn't read this run"))
         } else if let b = factory, b.count == 3 {
             AppLog.line("accel check: compared with the factory's accel_bias \(AccelCheck.show(SIMD3(b[0], b[1], b[2]))) m/s2")
         } else {
             AppLog.line("accel check: the glasses' factory calibration has no believable accel_bias to compare with")
         }
+        if let line = AccelCheck.fullerLine(poses) { AppLog.line("accel check: " + line) }
         let axes = self.axes
         let missing = AccelCheck.missing(poses)
         guard let fit = AccelCheck.fit(poses) else {
@@ -224,6 +244,8 @@ private final class AccelFeed: @unchecked Sendable {
         var state: AccelPoseFinder.State
         /// When samples last came, host seconds.
         var lastAt: Double
+        /// The numbers of the poses taken again so far.
+        var again: Set<Int> { Set(taken.filter { $0.what.again }.map { $0.what.number }) }
     }
 
     private let lock = NSLock()
