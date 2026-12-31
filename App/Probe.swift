@@ -249,7 +249,8 @@ final class Probe: @unchecked Sendable {
 
     /// Build 43, the accelerometer check (AccelCheckRun): called on the sensor stream's thread with each read's
     /// plausible samples, raw, after the head tracking has had them, and the seconds since the stream opened. Nil (off)
-    /// but while the check runs: all it costs then is one look at it a read, under the lock taken there anyway.
+    /// but while the check runs: all it costs then is one look at it a read, under the lock taken there anyway. While it
+    /// is set, taps on the glasses aren't looked for.
     private var sampleWatch: (@Sendable ([ImuSample], Double) -> Void)?
 
     /// Sets [sampleWatch], or nil to end it. A read under way may still call the old one once.
@@ -566,7 +567,8 @@ final class Probe: @unchecked Sendable {
             lock.unlock()
             for s in samples {
                 f.report(s, arrived: now)
-                TapReader.shared.feed(s)
+                // Handling the glasses would count as taps on them.
+                if watch == nil { TapReader.shared.feed(s) }
                 guess.add(s)
             }
             if let watch, !samples.isEmpty { watch(samples, now - opened) }

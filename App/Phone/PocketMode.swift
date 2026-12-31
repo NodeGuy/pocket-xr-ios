@@ -1,6 +1,18 @@
 import SwiftUI
 import UIKit
 
+/// Build 43: whether the phone may sleep, once something that kept it awake for a while ends (Pocket mode, the
+/// accelerometer check): the glasses keep it awake while they are connected (Glasses.swift), and so does Pocket mode.
+@MainActor
+enum KeepAwake {
+    /// Pocket mode is up.
+    static var pocketMode = false
+
+    static func settle() {
+        UIApplication.shared.isIdleTimerDisabled = SpaceController.shared.onGlasses || pocketMode
+    }
+}
+
 /// Android's Pocket mode: a black, locked phone screen while the glasses keep running, for a phone in a pocket. The
 /// phone's screen goes to its lowest brightness and takes no touches but a long hold on the lock. The app stays open
 /// (iOS stops the glasses' picture when the phone locks), so the phone does not sleep while it is on.
@@ -35,13 +47,14 @@ struct PocketModeView: View {
         .onAppear {
             brightnessBefore = UIScreen.main.brightness
             UIScreen.main.brightness = 0
-            UIApplication.shared.isIdleTimerDisabled = true
+            KeepAwake.pocketMode = true
+            KeepAwake.settle()
             AppLog.line("pocket mode: on, the phone's screen black at its lowest brightness (it was \(Int(brightnessBefore * 100)) %)")
         }
         .onDisappear {
             UIScreen.main.brightness = brightnessBefore
-            // The glasses keep the phone awake while they are connected (Glasses.swift); without them it may sleep again.
-            UIApplication.shared.isIdleTimerDisabled = SpaceController.shared.onGlasses
+            KeepAwake.pocketMode = false
+            KeepAwake.settle()
             AppLog.line("pocket mode: off")
         }
     }
