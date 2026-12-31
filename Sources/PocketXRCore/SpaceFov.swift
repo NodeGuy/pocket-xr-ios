@@ -84,7 +84,8 @@ public enum SpaceFov {
         }
         /// The previous measured angle for this pick, held while [why] (for the same screen only when [sameScreen]),
         /// else the published figure. Build 40, third review: across screens only one of the same shape (side by side
-        /// or not), as the size factor belongs to each mode: 2D's angle at 1 m (84.7 degrees) held on a 3D screen
+        /// or not), as the size factor belongs to each mode: build 40's 2D angle at 1 m (84.7 degrees; build 41's 2D
+        /// no longer follows the size factor) held on a 3D screen
         /// would be far worse than the published figure. With no screen, any (only the phone's preview draws then, and
         /// the first glasses screen keeps the angle it showed).
         func hold(_ why: String, sameScreen: Bool) -> Outcome {
@@ -127,17 +128,24 @@ public enum SpaceFov {
         } else {
             refText = "reference not read"
         }
-        guard let deg = GlassesOptics.monitorFovYDeg(screenWidth: w, screenHeight: h, sizeFactor: s, fx: fxUsed,
+        // Build 41 (the wearer's choice): in 2D the window follows the glasses' picture as in build 39, growing and
+        // shrinking with the menu's size and distance, so the angle is the 2D picture's at size factor 1.00 (27.0
+        // degrees on the 1S). Following 2D's size factor (3.80 at 1 m, 5.20 at 1 m and size 1.30) drew windows with a
+        // quarter of their pixels, which the glasses then blew up: unreadable text. 3D still follows it.
+        let sUsed = sbs ? s : 1.0
+        guard let deg = GlassesOptics.monitorFovYDeg(screenWidth: w, screenHeight: h, sizeFactor: sUsed, fx: fxUsed,
                                                      refDiagonalInches: refUsed) else {
-            if !s.isFinite || !GlassesOptics.monitorSizeRange.contains(s) {
+            if !sUsed.isFinite || !GlassesOptics.monitorSizeRange.contains(sUsed) {
                 return published(String(format: "size factor %.2f not believed", s))
             }
             return published(String(format: "size factor %.2f, but at %ldx%ld the reference screen is needed (%@)", s, w, h,
                                     refText))
         }
         let fxText = fxUsed.map { String(format: "fx %.1f", $0) } ?? "fx not used; the 1S tangent used"
+        let sizeText = sbs ? String(format: "the glasses' size factor %.2f", s)
+            : String(format: "size factor 1.00 (the glasses' %.2f not followed in 2D)", s)
         return Outcome(decision: Decision(deg: deg, measured: true, screen: screen, pick: pick),
-                       log: String(format: ": the glasses' size factor %.2f, %@ %ldx%ld (%@, %@)", s,
+                       log: String(format: ": %@, %@ %ldx%ld (%@, %@)", sizeText,
                                    sbs ? "3D side by side" : "2D", w, h, fxText, refText))
     }
 

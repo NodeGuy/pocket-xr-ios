@@ -150,7 +150,7 @@ final class FovCheck: ObservableObject {
         AppLog.line("fov check: start: \(Int(FovCheckPlan.runS)) s on control link number \(links). Sends: reads of 10425 (the menu's "
                     + "diagonal), 10397 (size factor), 10400 (distance), 10421 (space mode), 10277 (Ultrawide) and 10273 (3D) every "
                     + "\(Int(FovCheckPlan.readEveryS)) s; 10280 = 1 then empty (the glasses' log). Nothing else is set. The Space is "
-                    + String(format: "drawn %.1f° tall now (it follows the size factor read; build 40); the model uses %@. ",
+                    + String(format: "drawn %.1f° tall now (in 3D it follows the size factor read, in 2D not since build 41); the model uses %@. ",
                              drawnFovYDeg, fxText)
                     + "Change the picture size and distance in the glasses' menu, in 2D and 3D")
         status = L("Turning on the glasses' log…")

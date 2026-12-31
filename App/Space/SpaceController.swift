@@ -334,6 +334,7 @@ final class SpaceController: ObservableObject {
             spaceMode: GlassesControl.shared.state.oneSpaceMode, testRunning: HostRenderTest.shared.running,
             hostRenderDrawn: hostRender.recordsDrawn, headTurnDrawn: headTracked && !flatDrawn,
             pcVr: PcVrSession.shared.active, onGlasses: onGlasses)
+        if heldByAnchor, desktop { anchorHeldInDesktop = true }
         if heldByAnchor != anchorHeld {
             anchorHeld = heldByAnchor
             AppLog.line(heldByAnchor ? "space: Anchor on and host render not running: the glasses hold the picture, the app's head turn is left out"
@@ -758,6 +759,7 @@ final class SpaceController: ObservableObject {
         if screenChanged {
             fovScreen = screen
             fovStereoOverruledSaid = false
+            glasses.forgetPendingReference()
             // No screen: nothing to wait for (decide holds the last measured angle for the preview). With no control yet,
             // the next control's first reading ends the wait (SpaceFov.readingsSinceChange).
             fovChange = nil
@@ -769,6 +771,7 @@ final class SpaceController: ObservableObject {
         // Build 40, third review: the glasses' 3D reading changing between 3D and 2D counts as a change too (the app's
         // own 3D or 2D ask is read back before iOS changes the screen), so the hold while the two disagree, and the
         // count before it is overruled, start from it rather than from an older screen change.
+        if let sr = st.stereoRead, let was = fovStereoSeen, sr != was { glasses.forgetPendingReference() }
         if let sr = st.stereoRead, let was = fovStereoSeen, sr != was, screen != nil {
             fovChange = (glasses.controlRun, glasses.readPictureSoon() ?? st.pictureReads)
             fovStereoOverruledSaid = false
@@ -826,7 +829,8 @@ final class SpaceController: ObservableObject {
     private var fovDecisionSaved: SpaceFov.Decision?
     /// Build 40, review: view.fovYDeg has been set here this launch (until then it is SpaceView's starting value).
     private var fovSetHere = false
-    private static let fovDecisionKey = "space.fovDecision.v1"
+    // Build 41: v2, as build 40's saved 2D angle followed the size factor (84.7 degrees at 1 m), which 2D no longer does.
+    private static let fovDecisionKey = "space.fovDecision.v2"
 
     /// Build 40, review: the measured decision kept from an earlier launch, for this launch's pick (SpaceFov.saved).
     private static func savedFovDecision() -> SpaceFov.Decision? {
@@ -944,9 +948,17 @@ final class SpaceController: ObservableObject {
             }
         } else {
             restoreLayout("space")
+            restoreReferenceAfterDesktop(putBack: lastPutBack)
         }
         let (hx, hy) = view.halfFovDeg
-        if on { recentre() }
+        if on {
+            // Second review: only in Body anchor, where windows keep their place in the room. Kept after the recentre,
+            // which (as any recentre the wearer makes in Desktop mode) clears it.
+            let before = headTracked && tracking.trackingMode == .bodyAnchor ? Probe.shared.reference() : nil
+            anchorHeldInDesktop = anchorHeld
+            recentre()
+            referenceBeforeDesktop = before
+        }
         AppLog.line(String(format: "space: Desktop mode %@, %.1f by %.1f degrees on the screen%@", on ? "on" : "off", 2 * hx, 2 * hy,
                            on ? (desktopPinned ? ", pinned in the room by head tracking" : ", held in the view (no head tracking)") : ""))
         changed()
@@ -974,6 +986,9 @@ final class SpaceController: ObservableObject {
               let m = try? JSONDecoder().decode([String: [String: ModePlacement]].self, from: d) else { return [:] }
         return m
     }()
+
+    /// Build 41: the windows the last restoreLayout put back.
+    private var lastPutBack: Set<UUID> = []
 
     /// The mode whose layout the windows show now.
     private var layoutMode: String { desktop ? "desktop" : steady ? "steady" : "space" }
@@ -1003,6 +1018,7 @@ final class SpaceController: ObservableObject {
     /// Puts the web windows and PC screens back where [mode] last had them. True when every one had a place there.
     @discardableResult
     private func restoreLayout(_ mode: String) -> Bool {
+        lastPutBack = []
         guard !space.locked, let d = modeLayouts[mode], !d.isEmpty else { return false }
         var all = true, moved = 0
         for i in space.windows.indices where Self.laidOut(space.windows[i]) {
@@ -1021,6 +1037,7 @@ final class SpaceController: ObservableObject {
                 host.bounds = CGRect(x: 0, y: 0, width: p.layoutWidth, height: p.layoutHeight)
             }
             moved += 1
+            lastPutBack.insert(id)
         }
         AppLog.line("space: \(mode) layout put back, \(moved) windows\(all ? "" : ", some had no place there")")
         changed()
@@ -1305,7 +1322,55 @@ final class SpaceController: ObservableObject {
         changed()
     }
 
+    /// Build 41: the head tracking's straight ahead (Probe.reference) just before Desktop mode's recentre, with its
+    /// fusion. Leaving Desktop mode puts it back, so the Space's windows come back where they were in the room, not
+    /// where the head pointed when Desktop mode came on (the wearer saw a window come back a foot to the right).
+    private var referenceBeforeDesktop: (reference: HeadFusion.Reference, fusion: HeadFusion)?
+    /// Build 41, second review: the glasses' Anchor held the picture at some point in this Desktop mode (anchorHeld):
+    /// windows placed then were placed in the glasses' frame, not the head tracking's, so they aren't turned on leaving.
+    private var anchorHeldInDesktop = false
+
+    /// Build 41: on leaving Desktop mode (the Space's layout just put back, [putBack] the windows it placed), puts back
+    /// the straight ahead from before Desktop mode's recentre. A window with no place in the Space's layout (opened in
+    /// Desktop mode) keeps where it is in the room: its direction is turned from Desktop mode's straight ahead into the
+    /// one put back. Not in Smooth Follow (the windows settle in front of the head anyway, and the recentre is what
+    /// brings them there) nor without head tracking.
+    private func restoreReferenceAfterDesktop(putBack: Set<UUID>) {
+        guard let before = referenceBeforeDesktop else { return }
+        referenceBeforeDesktop = nil
+        // Second review: with Lock screens on the layout isn't put back and windows can't be moved, so leave them where
+        // Desktop mode left them, as before build 41.
+        guard headTracked, tracking.trackingMode == .bodyAnchor, !space.locked else { return }
+        let desk = Probe.shared.reference()
+        guard desk.fusion === before.fusion else { return }
+        // A direction d in Desktop mode's frame is desk.ref(d) in the room, so before.ref⁻¹(desk.ref(d)) in the one put back.
+        let turn = (before.reference.ref.conjugate * desk.reference.ref).normalized
+        // Second review: restore first, and turn the windows only if it took (the fusion may have been replaced).
+        guard Probe.shared.restore(before.reference, into: before.fusion) else { return }
+        var kept = 0
+        // Second review: every window the Space's layout didn't put back (the launcher and Control Center too, which
+        // Desktop mode's recentre brings in front), unless the glasses' Anchor placed them.
+        if !anchorHeldInDesktop {
+            for i in space.windows.indices where !putBack.contains(space.windows[i].id) {
+                let w = space.windows[i]
+                let from = SpaceAim(yawDeg: w.yawDeg, pitchDeg: w.pitchDeg)
+                let to = SpaceAim.of(turn.rotate(from.direction))
+                space.move(w.id, dYawDeg: SpaceAim.wrap(to.yawDeg - from.yawDeg), dPitchDeg: to.pitchDeg - from.pitchDeg)
+                kept += 1
+            }
+        }
+        let f = turn.rotate(SIMD3(0, 0, -1))
+        AppLog.line(String(format: "space: the Space's straight ahead from before Desktop mode put back (Desktop mode's was "
+                           + "%.1f deg left, %.1f deg up of it)%@", atan2(-f.x, -f.z) * 180 / .pi,
+                           asin(max(-1, min(1, f.y))) * 180 / .pi,
+                           kept > 0 ? ", \(kept) windows not in the Space's layout kept where they are"
+                               : anchorHeldInDesktop ? "; windows not in the Space's layout left as they were (the glasses' Anchor held Desktop mode)" : ""))
+    }
+
     func recentre() {
+        // Build 41, third review: a recentre the wearer makes in Desktop mode (Recentre, two taps) is where they want
+        // forward from then on, so leaving Desktop mode doesn't put back the one from before it.
+        if desktop { referenceBeforeDesktop = nil }
         if headTracked {
             // 18 Dec 2026, Mike (build 19): the Space's windows looked crooked even after a recenter. A recenter keeps
             // the room's level (gravity), never the head's roll, so this logs the tilt the sensor reads at that moment:

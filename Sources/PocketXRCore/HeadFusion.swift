@@ -191,6 +191,40 @@ public final class HeadFusion: @unchecked Sendable {
 
     /// Recentres made so far (the first sample's and the one when the bias is first known count too).
     public private(set) var recentres = 0
+    /// Build 41: what a recentre sets, kept whole so it can be put back: the straight ahead ([ref], in the fusion's own
+    /// room frame; a direction d in the Space is ref.rotate(d) in that frame), its pitch, the tilt the wallpaper is
+    /// drawn with, and whether it was turned half a turn.
+    public struct Reference: Equatable, Sendable {
+        public let ref: Quat
+        let refPitch: Double
+        let tilt: Quat
+        let flipped: Bool?
+    }
+
+    /// Build 41: the straight ahead the last recentre set (Reference).
+    public var reference: Reference {
+        lock.lock(); defer { lock.unlock() }
+        return Reference(ref: ref, refPitch: refPitch, tilt: tilt, flipped: refFlipped)
+    }
+
+    /// Build 41: puts back a straight ahead kept from this fusion (reference), at once, and cancels a recentre asked
+    /// for but not yet made (it would land after, undoing this). Counts as a recentre (HeadSample.recentres): the
+    /// orientation's frame jumps, so smoothing and the host render clock fit start again. Leaving Desktop mode puts back
+    /// the Space's straight ahead from before Desktop mode's own recentre, so its windows come back where they were in
+    /// the room (the wearer saw a window come back a foot to the right).
+    public func restore(_ r: Reference) {
+        lock.lock(); defer { lock.unlock() }
+        guard [r.ref.w, r.ref.x, r.ref.y, r.ref.z, r.refPitch, r.tilt.w, r.tilt.x, r.tilt.y, r.tilt.z].allSatisfy({ $0.isFinite })
+        else { return }
+        ref = r.ref
+        refPitch = r.refPitch
+        tilt = r.tilt
+        refFlipped = r.flipped
+        wantRecentre = false
+        recentreSetsTilt = false
+        recentres += 1
+    }
+
     /// The pitch the last recentre took as straight ahead, degrees up; 0 on the horizon.
     public var recentrePitchDeg: Double {
         lock.lock(); defer { lock.unlock() }

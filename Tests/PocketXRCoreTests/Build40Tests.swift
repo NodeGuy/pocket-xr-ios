@@ -290,11 +290,31 @@ final class Build40Tests: XCTestCase {
         let twoD = decide(screen: flat, stereo: 0)
         XCTAssertTrue(twoD.measured)
         XCTAssertEqual(twoD.deg, 27.0, accuracy: 0.1)
-        XCTAssertEqual(twoD.log, ": the glasses' size factor 1.00, 2D 1920x1200 (fx 2484.5, reference 154.0 in)")
+        XCTAssertEqual(twoD.log, ": size factor 1.00 (the glasses' 1.00 not followed in 2D), 2D 1920x1200 (fx 2484.5, reference 154.0 in)")
         // 3D not read: no check of it.
         XCTAssertTrue(decide(screen: sbs, stereo: nil).measured)
         // A value of 3D other than 0 or 1 isn't taken as either.
         XCTAssertTrue(decide(screen: sbs, stereo: 2).measured)
+    }
+
+    /// Build 41 (the wearer's choice): in 2D the window grows and shrinks with the glasses' size and distance, as in
+    /// build 39: the angle stays the 2D picture's at size factor 1.00 whatever the size factor reads. 3D still follows it.
+    func testTwoDDoesNotFollowTheSizeFactorButThreeDDoes() {
+        for s in [0.38, 0.8, 1.3, 3.8, 5.2] {
+            let twoD = decide(size: s, screen: flat, stereo: 0)
+            XCTAssertTrue(twoD.measured)
+            XCTAssertEqual(twoD.deg, 27.0, accuracy: 0.1, "2D at size factor \(s)")
+            XCTAssertTrue(twoD.log.contains("not followed in 2D"))
+        }
+        // A 2D size factor outside the believable range (or not a number) isn't used, so the angle is still measured.
+        for s in [0.01, 9.0, Double.nan] {
+            let twoD = decide(size: s, screen: flat, stereo: 0)
+            XCTAssertTrue(twoD.measured, "2D at size factor \(s)")
+            XCTAssertEqual(twoD.deg, 27.0, accuracy: 0.1)
+        }
+        for (s, want) in [(0.8, 19.7), (1.3, 31.5)] {
+            XCTAssertEqual(decide(size: s, screen: sbs, stereo: 1).deg, want, accuracy: 0.1, "3D at size factor \(s)")
+        }
     }
 
     func testDecideLogsFxOnlyWhenUsedAndTheReferenceAsItIs() {

@@ -322,6 +322,10 @@ public final class SettingsControl: @unchecked Sendable {
     /// Build 39: the field of view check runs (jobsLock; beginFovCheck, endFovCheck): the glasses' own picture is read
     /// every FovCheckPlan.readEveryS (readForFovCheck), and its log may be turned on for run [fovRun] only.
     private var fovWatching = false
+    /// Build 41: counts forgetPendingReference's calls, under jobsLock; notedReferenceEpoch is the last one
+    /// noteReference saw (the settings thread's own).
+    private var referenceEpoch = 0
+    private var notedReferenceEpoch = 0
     private var fovRun = 0
     /// When the check's reads last ended, and for which run (settings thread): a new run reads at once.
     private var lastFovReadAt = Date.distantPast
@@ -1918,6 +1922,7 @@ extension SettingsControl {
     /// whether the size factor was answered (State.pictureReads).
     @discardableResult
     func readPicture(_ l: ControlLink) -> Bool {
+        let epoch = currentReferenceEpoch
         let diagonal: ControlWire.Answer? = l.get(ControlWire.diagonalInchesGet, wait: 1.5)
         let range: ControlWire.Answer? = l.closed ? nil : l.get(ControlWire.diagonalRangeGet, wait: 1.5)
         let size: ControlWire.Answer? = l.closed ? nil : l.get(ControlWire.sizeGet)
@@ -1928,7 +1933,7 @@ extension SettingsControl {
         state.oneDiagonalMax = r?.max
         state.oneSize = Self.plainFloat(size)
         state.oneDistance = Self.plainFloat(distance)
-        _ = noteReference(read: Self.allPlain(diagonal, size, distance))
+        _ = noteReference(read: Self.allPlain(diagonal, size, distance), epoch: epoch)
         // The check's reads don't ask again what this link refused. Build 40: nor keepPictureRead's (PictureReadBook).
         for (type, a) in [(ControlWire.diagonalInchesGet, diagonal), (ControlWire.sizeGet, size), (ControlWire.distanceGet, distance)] {
             if let a, Self.pictureRefusal(type, a) {
@@ -2043,12 +2048,14 @@ extension SettingsControl {
         withPictureBook { $0.passBegins(keep: false) }
         let values = readPictureValues(ask)
         var changed = values.changed
+        let stereoBefore = state.stereoRead
         if let a = ask(ControlWire.spaceModeGet) {
             let mode = Self.spaceMode(a)
             if mode != state.oneSpaceMode { state.oneSpaceMode = mode; changed = true }
         }
         // Ultrawide and 3D as read() takes them, but only from an answer with result 0.
         if readFlags(ask) { changed = true }
+        if notePassReference(values, stereoBefore: stereoBefore) { changed = true }
         if picturePassEnds() { changed = true }
         if changed { publish() }
     }
@@ -2130,13 +2137,15 @@ extension SettingsControl {
     /// factor was answered. An unanswered read leaves the value as it was; a refusal or an answer of another shape
     /// makes it not known. Build 40, review: a keepPictureRead pass stops at its first silence (askPicture), so what
     /// follows it is not asked (nil, as skipped).
-    private func readPictureValues(_ ask: (Int) -> ControlWire.Answer?) -> (changed: Bool, sizeAnswered: Bool) {
+    private func readPictureValues(_ ask: (Int) -> ControlWire.Answer?)
+        -> (changed: Bool, sizeAnswered: Bool, plain: Bool, epoch: Int) {
         var changed = false
         func update(_ value: inout Double?, _ new: Double?) {
             if new != value { value = new; changed = true }
         }
         // Build 40, review: the size factor first, as it carries the angle: a keep pass stops at its first silence,
         // so a silent diagonal no longer delays the reading the app waits for after a screen change.
+        let epoch = currentReferenceEpoch
         let size = ask(ControlWire.sizeGet)
         if let a = size { update(&state.oneSize, Self.plainFloat(a)) }
         let diagonal = ask(ControlWire.diagonalInchesGet)
@@ -2146,8 +2155,18 @@ extension SettingsControl {
         // Build 40, third review: a reference only from a read that answered all three plainly. A pass that answered
         // fewer (it stops at its first silence; a read backed off or given up isn't asked) would derive one from the
         // values an earlier pass left, and two such passes agree with each other, confirming a stale reference.
-        if noteReference(read: Self.allPlain(diagonal, size, distance)) { changed = true }
-        return (changed, size != nil)
+        // Build 41, second review: the reference is noted after the pass's 3D read (notePassReference), not here.
+        return (changed, size != nil, Self.allPlain(diagonal, size, distance), epoch)
+    }
+
+    /// Build 41, second review (settings thread): the pass's reference, noted once its 3D read (readFlags) is in: a
+    /// pass whose 3D reading differs from the last one's ([stereoBefore], the state's before readFlags) is one the
+    /// glasses switched modes during or just before, so it drops any reference waiting to be confirmed and gives none
+    /// (forgetPendingReference, here at once rather than when the main thread sees the change). Whether it changed.
+    private func notePassReference(_ values: (changed: Bool, sizeAnswered: Bool, plain: Bool, epoch: Int),
+                                   stereoBefore: Int?) -> Bool {
+        if let was = stereoBefore, let now = state.stereoRead, was != now { forgetPendingReference() }
+        return noteReference(read: values.plain, epoch: values.epoch)
     }
 
     /// Build 40 (settings thread): a read of the glasses' picture has ended; whether it counted (got the size factor
@@ -2169,6 +2188,22 @@ extension SettingsControl {
         withPictureBook { $0.readSoon() }
     }
 
+    /// Build 41, thread safe: the glasses' screen (or their 3D reading) changed, so a reference waiting to be confirmed
+    /// (State.oneReferencePending) is dropped, and a read under way now gives no reference: readings taken while the
+    /// glasses switch between 3D and 2D can be mixed (the 3D picture's inches with 2D's size factor gave 278.8 in,
+    /// confirmed by two passes either side of the switch, in build 40's log), so a reference needs two agreeing passes
+    /// begun after the change.
+    public func forgetPendingReference() {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        referenceEpoch &+= 1
+    }
+
+    /// Build 41: referenceEpoch now, read when a pass begins.
+    private var currentReferenceEpoch: Int {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        return referenceEpoch
+    }
+
     /// Build 40, third review: the menu's diagonal, the size factor and the distance all answered in this read, each
     /// with a plain number (noteReference's read).
     static func allPlain(_ diagonal: ControlWire.Answer?, _ size: ControlWire.Answer?, _ distance: ControlWire.Answer?) -> Bool {
@@ -2179,8 +2214,18 @@ extension SettingsControl {
     /// GlassesOptics.monitorReference(keeping:pending:new:) says, logged when it changes; whether it changed. Build 40,
     /// review: only after a read that got one of the three answered ([read]): a pass that got none of them would give
     /// the last pass's values again, and count as a second reading confirming a disagreeing one.
-    private func noteReference(read: Bool) -> Bool {
-        guard read else { return false }
+    private func noteReference(read: Bool, epoch: Int) -> Bool {
+        let now = currentReferenceEpoch
+        if now != notedReferenceEpoch {
+            notedReferenceEpoch = now
+            if let p = state.oneReferencePending {
+                plog(String(format: "settings: the glasses' reference screen read as %.1f in dropped: the screen changed "
+                            + "before it was confirmed", p.inches))
+                state.oneReferencePending = nil
+            }
+        }
+        // Build 41: a pass begun before the screen changed may mix the two modes' readings: no reference from it.
+        guard read, epoch == now else { return false }
         let new = GlassesOptics.monitorReference(inches: state.oneDiagonalInches, sizeFactor: state.oneSize,
                                                  distance: state.oneDistance)
         let (next, pending) = GlassesOptics.monitorReference(keeping: state.oneReference,
@@ -2238,7 +2283,9 @@ extension SettingsControl {
         }
         let values = readPictureValues(ask)
         var changed = values.changed
+        let stereoBefore = state.stereoRead
         if readFlags(ask) { changed = true }
+        if notePassReference(values, stereoBefore: stereoBefore) { changed = true }
         let counted = picturePassEnds()
         if counted { changed = true }
         // Build 40, fourth review: cut short by a queued job before it counted: the app's ask stands again.

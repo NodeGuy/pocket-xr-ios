@@ -104,6 +104,8 @@ final class GlassesControl {
     /// (SettingsControl.readPictureSoon): the number State.pictureReads has to pass for a reading taken after it, nil with
     /// no control.
     func readPictureSoon() -> Int? { control?.readPictureSoon() }
+    /// Build 41: a reference waiting to be confirmed is dropped (SettingsControl.forgetPendingReference).
+    func forgetPendingReference() { control?.forgetPendingReference() }
 
     // MARK: Host render: the test (HostRenderTest) and "Glasses hold the Space" (HostRenderLive)
 

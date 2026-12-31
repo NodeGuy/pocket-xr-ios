@@ -101,6 +101,18 @@ even against the 1S's 154 in (3D 16:9), and nothing for 2D 16:10.
 
 ## What build 40 draws (`SpaceFov.decide`, from `SpaceController.useGlassesFov`)
 
+**Build 41 (the wearer's choice): 2D no longer follows the size factor.** In 2D the angle is the rule's at size factor
+1.00 (27.0° on the 1S), whatever 10397 reads, so windows grow and shrink in the room with the glasses' menu size and
+distance as in build 39. Following it (build 40) kept windows the same size in the room, but at 2D's 1 m (size factor
+3.80, or 5.20 with the size at 1.30) the windows were drawn with a quarter of their pixels or less and the glasses blew
+them up: unreadable text. 3D still follows the size factor (its distance doesn't change it; only the menu's size
+does). The trade-off: in 2D at a size factor other than 1.00 the drawn angle no longer matches what the glasses show,
+so Desktop mode pinned by the app's head tracking (Anchor off) moves against the room as the head turns, as in build
+39. With Anchor on and "Glasses hold the Space" on, the glasses hold the picture themselves and it doesn't. Build 40's saved angle is not carried over
+(`space.fovDecision.v2`). Readings begun before a screen change (or a change of the glasses' 3D reading) give no
+reference, and one waiting to be confirmed is dropped then (`forgetPendingReference`): build 40 once confirmed 278.8 in
+from two passes either side of a 3D to 2D switch.
+
 On the pick the One and the 1S use ("one"), with the glasses' Ultrawide reading 0, a size factor read on this control
 link and a glasses screen, the Space (and the phone's preview and Desktop mode's scale, which use the same number) is
 drawn at the rule's angle for the screen as iOS has it now: 24.5° tall in 3D at size factor 1.00 instead of 25.8. The
@@ -193,4 +205,4 @@ fov factor, scene or tracker differs from the last, as parsed fields only (raw l
 logged), with the angle measured from the quad, the model's at the fov factor and at 1.00, the angle the app draws, the
 fx used, and the screen size, diagonal and distance; and a last line with how many status lines and changes were seen
 and why it ended. The check itself changes nothing the app draws (since build 40 the angle drawn follows the size factor
-anyway, in and out of the check).
+anyway in 3D, in and out of the check; since build 41 not in 2D).

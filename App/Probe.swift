@@ -367,6 +367,25 @@ final class Probe: @unchecked Sendable {
         return axes
     }
 
+    /// Build 41: the straight ahead the last recentre set (HeadFusion.reference), with the fusion it belongs to (a new
+    /// fusion, made when the axes change, has its own room frame, so a reference is only put back into its own).
+    func reference() -> (reference: HeadFusion.Reference, fusion: HeadFusion) {
+        lock.lock()
+        let f = fusion
+        lock.unlock()
+        return (f.reference, f)
+    }
+
+    /// Build 41: puts [r] back into [owner] if it is still the fusion in use (HeadFusion.restore); whether it was.
+    func restore(_ r: HeadFusion.Reference, into owner: HeadFusion) -> Bool {
+        lock.lock()
+        let f = fusion
+        lock.unlock()
+        guard f === owner else { return false }
+        f.restore(r)
+        return true
+    }
+
     func recentre(followTilt: Bool = true) {
         lock.lock()
         let p = pose
