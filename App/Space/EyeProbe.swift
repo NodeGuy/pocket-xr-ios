@@ -5,7 +5,7 @@ import UIKit
 /// Build 42: the Eye video probe (Settings, Developer, "Eye video probe (10 s)"; PocketXRCore's EyeVideoParser and
 /// EyeVideoStats, docs/EYE.md): with the XREAL Eye clipped on, its colour video is read over the glasses' USB network for
 /// 10 s and what arrives is logged: its size, rate, timing against the head tracking's clock, and the first frame's
-/// header. Nothing is decoded, shown or saved, and no picture byte is logged. The first step to using the camera as the
+/// header. Nothing is decoded, shown or saved, and the picture isn't logged (see sayNew for the few bytes that are). The first step to using the camera as the
 /// ground truth for the head tracking's calibration.
 ///
 /// The recipe is xreal-spatial-desk's (tools/linux/eye_rgb.py, MIT; run there on a 1S on firmware 2.1.0): the phone
@@ -104,6 +104,10 @@ final class EyeProbe: ObservableObject {
         framesLined = 0
         firstSaid = false
         let via = glasses.state.linkVia
+        // Build 42, review: the camera is shared with the glasses' own features (xreal-spatial-desk saw 10113 refused,
+        // -3, right after their 6DoF was turned off), so what Spatial Anchor read is said for reading a refusal.
+        let anchor = glasses.state.anchor.map { "\($0)" } ?? "not read"
+        AppLog.line("eye probe: the glasses' Spatial Anchor (10404) last read \(anchor)")
         AppLog.line("eye probe: start: \(Int(EyeProbePlan.runS)) s on control link number \(links), via \(via). Connects to TCP "
                     + "\(EyeVideo.port) there first; then sends 10113 (the Eye's colour video on, an empty request), and at the end 10114 "
                     + "(off, an empty request). Nothing else is sent, and no video is kept, shown or logged")
@@ -167,8 +171,11 @@ final class EyeProbe: ObservableObject {
     private func askForVideo() {
         let mine = run
         let link = links
+        guard let video = reader else { return }
+        // Build 42, review: asked on the settings thread just before 10113 goes out, which may be seconds from now.
+        let alive: @Sendable () -> Bool = { video.isOpen }
         Task { @MainActor in
-            let sent = await GlassesControl.shared.eyeVideoStart(link: link, run: mine, timeoutS: 20)
+            let sent = await GlassesControl.shared.eyeVideoStart(link: link, run: mine, timeoutS: 20, alive: alive)
             guard self.running, self.run == mine else { return }
             var refused: Int?
             if case .sent(let at, let result)? = sent {
@@ -194,7 +201,9 @@ final class EyeProbe: ObservableObject {
         }
     }
 
-    /// The first frame, and the messages that aren't frames, each logged once.
+    /// The first frame, and the messages that aren't frames, each logged once. What reaches the log from the stream: the
+    /// first frame's 97 header bytes (before the picture; their meaning is mostly unknown, which is why they are logged),
+    /// its NAL types, and for at most five messages that aren't frames their two type bytes and length.
     private func sayNew(_ r: EyeVideoReader.Report) {
         if !firstSaid, let f = r.firstFrame {
             firstSaid = true
@@ -311,6 +320,13 @@ private final class EyeVideoReader: @unchecked Sendable {
     func freeze() { lock.lock(); frozen = true; lock.unlock() }
 
     func report() -> Report { lock.lock(); defer { lock.unlock() }; return state }
+
+    /// Connected, and neither ended by itself nor told to stop: from any thread.
+    var isOpen: Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard !stopped, state.ended == nil, case .open = state.connection else { return false }
+        return true
+    }
 
     /// The lines about messages that aren't frames since the last call (EyeProbePlan.othersLogged at most in all).
     func takeOthers() -> [String] {

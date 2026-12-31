@@ -67,7 +67,7 @@ public struct FactoryCalibration: Equatable, Sendable {
         // camera with its pose in the IMU's frame), logged only (docs/EYE.md).
         for camera in ["RGB_camera", "SLAM_camera"] {
             if let part = root[camera] as? [String: Any], let device = part["device_1"] as? [String: Any] {
-                lines += wrapped("\(camera).device_1: ", items(device, prefix: "", depth: 2))
+                lines += wrapped("\(camera).device_1: ", items(device, prefix: "", depth: 2, textOnlyFor: ["camera_model"]))
             } else {
                 lines.append("no \(camera).device_1" + (root[camera] == nil ? " (there with the XREAL Eye clipped on)" : ""))
             }
@@ -166,7 +166,9 @@ public struct FactoryCalibration: Equatable, Sendable {
 
     /// [d]'s values as "key = value", keys in order: numbers and short lists of numbers written out, text cut short,
     /// anything larger only counted. Objects are gone into [depth] levels, their keys prefixed. A serial is left out.
-    static func items(_ d: [String: Any], prefix: String, depth: Int) -> [String] {
+    /// Build 42, review: with [textOnlyFor], text is written only for those keys (lower case) and otherwise left out:
+    /// the Eye's sections are new, and a camera's id or module number could sit under a key the filter doesn't know.
+    static func items(_ d: [String: Any], prefix: String, depth: Int, textOnlyFor: Set<String>? = nil) -> [String] {
         var out = [String]()
         for key in d.keys.sorted() {
             let name: String = prefix + key
@@ -179,6 +181,10 @@ public struct FactoryCalibration: Equatable, Sendable {
             }
             guard let v = d[key] else { continue }
             if let text = v as? String {
+                if let textOnlyFor, !textOnlyFor.contains(lower) {
+                    out.append("\(name) = (text left out)")
+                    continue
+                }
                 out.append("\(name) = \"\(text.prefix(40))\"")
             } else if let n = v as? NSNumber {
                 out.append("\(name) = \(short(n.doubleValue))")
@@ -192,7 +198,7 @@ public struct FactoryCalibration: Equatable, Sendable {
                 }
             } else if let inner = v as? [String: Any] {
                 if depth > 1 {
-                    out += items(inner, prefix: name + ".", depth: depth - 1)
+                    out += items(inner, prefix: name + ".", depth: depth - 1, textOnlyFor: textOnlyFor)
                 } else {
                     out.append("\(name) = {\(inner.keys.sorted().prefix(12).joined(separator: ", "))\(inner.count > 12 ? ", ..." : "")}")
                 }

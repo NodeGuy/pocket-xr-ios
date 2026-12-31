@@ -283,8 +283,8 @@ public enum EyeProbePlan {
     /// Messages that aren't frames, logged at most.
     public static let othersLogged = 5
 
-    /// The first frame's line: how long after Start, what it is, and its header for working the layout out (timestamps
-    /// and counters only; nothing of the picture).
+    /// The first frame's line: how long after Start, what it is, and its header for working the layout out (the 97
+    /// bytes before the picture: a size, times and counters as far as is known; nothing of the picture).
     public static func firstFrameLine(_ f: EyeVideo.Frame, delayS: Double?) -> String {
         let delay = delayS.map { String(format: "%.0f ms after Start was sent", $0 * 1000) } ?? "with Start's answer not in"
         let shown = f.nalTypes.prefix(16).map { "\($0)" }.joined(separator: " ")

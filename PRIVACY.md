@@ -18,6 +18,9 @@ Everything below is used on the phone only, while you use the feature.
 - **Local Network**: to reach your glasses over their USB cable, and to find and stream from your own computer for PC
   screens and PC VR (Pocket XR on your computer, Apollo, Sunshine or ALVR). The connection goes only to the computer you
   choose, and pictures, sound and your input travel between your phone and that computer only.
+- **The XREAL Eye camera, in developer builds only**: the "Eye video probe" in Settings, Developer, reads the camera's
+  video from the glasses for 10 seconds when you press it, and logs its size and timing. No picture is decoded, shown,
+  saved or sent anywhere.
 - **The phone's motion sensor**, for the Spatial Mouse (pointing the phone), only while it is on.
 - **Game controllers, mice and keyboards** you connect, as input.
 - **Photos (add only)**: to save recordings you make with Record. Pocket XR never reads your photo library.

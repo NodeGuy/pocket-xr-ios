@@ -173,11 +173,13 @@ final class GlassesControl {
     /// 10113 (for control link number [link], probe run [run]) on the settings thread in turn with everything else; waits up
     /// to [timeoutS] for what was done. nil with no control link or no answer in time (the job may still run later, and
     /// sends nothing once eyeVideoStop was called).
-    func eyeVideoStart(link: Int, run: Int, timeoutS: Double) async -> SettingsControl.EyeVideoSend? {
+    /// [alive]: whether the phone's connection to 52995 is still open, asked on the settings thread just before the send.
+    func eyeVideoStart(link: Int, run: Int, timeoutS: Double,
+                       alive: @escaping @Sendable () -> Bool) async -> SettingsControl.EyeVideoSend? {
         guard let c = control else { return nil }
         return await withCheckedContinuation { (k: CheckedContinuation<SettingsControl.EyeVideoSend?, Never>) in
             let once = ResumeOnce(k)
-            c.eyeVideoStart(link: link, run: run) { r in once.resume(r) }
+            c.eyeVideoStart(link: link, run: run, alive: alive) { r in once.resume(r) }
             DispatchQueue.main.asyncAfter(deadline: .now() + timeoutS) { once.resume(nil) }
         }
     }

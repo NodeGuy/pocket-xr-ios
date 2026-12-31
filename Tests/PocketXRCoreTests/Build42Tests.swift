@@ -88,7 +88,7 @@ final class Build42Tests: XCTestCase {
         let box = Box()
         let c = control()
         let run = try XCTUnwrap(c.beginEyeProbe())
-        c.eyeVideoStart(link: 1, run: run) { box.got.append($0) }
+        c.eyeVideoStart(link: 1, run: run, alive: { true }) { box.got.append($0) }
         c.eyeVideoStop(run: run) { box.got.append($0) }
         c.stop()
         XCTAssertEqual(box.got, [.notSent("the control link was stopped"), .notSent("the control link was stopped")])
@@ -310,7 +310,8 @@ final class Build42Tests: XCTestCase {
         let json = """
         {"FSN":"SECRET1","IMU":{"device_1":{"accel_bias":[1,2,3]}},"display":{},"RGB_camera":{"num_of_cameras":1,"device_1":{\
         "camera_model":"radial","resolution":[2016,1512],"fc":[956.71,956.7],"cc":[1009.52,757.31],"kc":[0.1,0.2,0.3,0.4,0.5],\
-        "FSN":"SECRET2","camera_sn":"SECRET3","serial_number":"SECRET4","lut":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]}},\
+        "FSN":"SECRET2","camera_sn":"SECRET3","serial_number":"SECRET4","cameraId":"SECRET5","module_no":"SECRET6",\
+        "extra":{"vendor":"SECRET7"},"lut":[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17]}},\
         "SLAM_camera":{"device_1":{"resolution":[504,378],"imu_p_cam":[-0.025,0.0143,0.0038],"rolling_shutter_time":0.001789}}}
         """
         let c = try XCTUnwrap(FactoryCalibration.parse(text: json))
@@ -324,6 +325,10 @@ final class Build42Tests: XCTestCase {
         XCTAssertTrue(all.contains("rolling_shutter_time = 0.001789"), all)
         XCTAssertFalse(all.contains("SECRET"), all)
         XCTAssertTrue(all.contains("camera_sn = (left out)"), all)
+        // Review: no text from the Eye's sections but the model's name, whatever the key.
+        XCTAssertTrue(all.contains("cameraId = (text left out)"), all)
+        XCTAssertTrue(all.contains("module_no = (text left out)"), all)
+        XCTAssertTrue(all.contains("extra.vendor = (text left out)"), all)
         let without = try XCTUnwrap(FactoryCalibration.parse(text: "{\"display\":{}}"))
         XCTAssertTrue(without.lines.contains("no RGB_camera.device_1 (there with the XREAL Eye clipped on)"))
         XCTAssertTrue(without.lines.contains("no SLAM_camera.device_1 (there with the XREAL Eye clipped on)"))

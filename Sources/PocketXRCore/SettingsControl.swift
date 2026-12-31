@@ -340,6 +340,9 @@ public final class SettingsControl: @unchecked Sendable {
     /// eyeWanted; eyeSentLink is the control link (State.linksOpened) 10113 went out on, set before it is sent and 0
     /// once its 10114 is on its way or that link has closed.
     private var eyeWanted = false
+    /// Build 42, review: whether the phone's connection to 52995 is still open, asked just before 10113 is sent (the
+    /// job may have waited behind others, and the glasses may have closed the connection meanwhile). The probe's own.
+    private var eyeAlive: (@Sendable () -> Bool)?
     private var eyeRun = 0
     private var eyeSentLink = 0
     /// When the check's reads last ended, and for which run (settings thread): a new run reads at once.
@@ -2359,9 +2362,12 @@ extension SettingsControl {
 
     /// Queues 10113 (the Eye's colour video on) for control link number [link] in probe run [run], after whatever is
     /// queued already. The phone's connection to 52995 has to be open by now. [done] is called on the settings thread (or
-    /// by stop()) with what was done.
-    public func eyeVideoStart(link: Int, run: Int, done: @escaping @Sendable (EyeVideoSend) -> Void) {
+    /// by stop()) with what was done. Build 42, review: [alive] says whether that connection is still open; it is asked
+    /// on the settings thread just before the send, and 10113 isn't sent when it says no.
+    public func eyeVideoStart(link: Int, run: Int, alive: @escaping @Sendable () -> Bool,
+                              done: @escaping @Sendable (EyeVideoSend) -> Void) {
         jobsLock.lock()
+        eyeAlive = alive
         jobs.append(.eyeVideo(on: true, link: link, run: run, why: "", done: done))
         jobsLock.unlock()
     }
@@ -2400,12 +2406,22 @@ extension SettingsControl {
         paceSet()
         guard !l.closed else { return .notSent("the control link closed") }
         jobsLock.lock()
+        let alive = eyeAlive
+        eyeAlive = nil
+        jobsLock.unlock()
+        guard alive?() ?? false else { return .notSent("the video's connection (52995) is no longer open") }
+        jobsLock.lock()
         let go = eyeWantedLocked(run)
         if go { eyeSentLink = want }
         jobsLock.unlock()
         guard go else { return .notSent(off) }
         let at = ProcessInfo.processInfo.systemUptime
-        let a: ControlWire.Answer? = (try? l.request("Eye video start (empty)") { try ControlWire.eyeVideoFrame($0, on: true) }) ?? nil
+        var a: ControlWire.Answer?
+        do {
+            a = try l.request("Eye video start (empty)") { try ControlWire.eyeVideoFrame($0, on: true) }
+        } catch {
+            plog("eye probe: 10113 could not be sent: \(error)")
+        }
         lastSetAt = Date()
         return .sent(at: at, result: a?.result)
     }
@@ -2437,8 +2453,11 @@ extension SettingsControl {
         let at = ProcessInfo.processInfo.systemUptime
         var result: Int?
         for _ in 1...2 where result == nil && !l.closed {
-            let a: ControlWire.Answer? = (try? l.request("Eye video stop (empty)") { try ControlWire.eyeVideoFrame($0, on: false) }) ?? nil
-            result = a?.result
+            do {
+                result = try l.request("Eye video stop (empty)") { try ControlWire.eyeVideoFrame($0, on: false) }?.result
+            } catch {
+                plog("eye probe: 10114 could not be sent: \(error)")
+            }
         }
         lastSetAt = Date()
         return .sent(at: at, result: result)
