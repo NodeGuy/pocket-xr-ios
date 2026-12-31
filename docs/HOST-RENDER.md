@@ -643,6 +643,9 @@ frame using head poses the phone streams to them:
 - The phone streams head poses at about 1 kHz to the glasses' remote head tracker on the 52999 link, stamped on the
   glasses' own IMU clock.
 - The glasses' menu is disabled while scene mode 1 is on, and comes back when it ends.
+  That is the early tests, which sent scene mode 1 (10281). "Glasses hold the Space" never sends it (the poses alone
+  start host render), and there the menu works: the wearer turned Anchor off and on from it mid-run (builds 35, 36)
+  and confirmed it again on 31 Dec.
 
 Code: `Sources/PocketXRCore/HostRender.swift` (record and pose messages), `HostRenderLink.swift` (pose stream),
 `HostRenderPoseTiming.swift` (build 11's timing options), `HostRenderTestPlan.swift`, `HostRenderLivePlan.swift`,
