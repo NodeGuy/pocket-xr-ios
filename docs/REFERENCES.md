@@ -52,3 +52,31 @@ model either. Its head tracking and its reasoning about readable text carry over
    characters of at least 16 arcminutes, 20 to 22 for regular work. A window drawn so one of its pixels covers one
    display pixel is the sharpest it can be; larger blurs, smaller shimmers. The same sum applies to our windows and
    explains text going soft when a window is drawn much larger than its own pixels.
+
+## Checked against our code (1 Jan 2027)
+
+Points 2 and 3 above, with the factory calibration this 1S reported in builds 29 to 41.
+
+- **Recentre: ours is right for see-through glasses, and stays.** HeadFusion.applyRecentre takes the heading only
+  (and the pitch when asked); level always comes from gravity, so windows sit level with the room. GlassDesk's copy
+  of the roll would leave the windows as crooked as the head was at the recentre. The price is that a constant
+  sensor error doesn't cancel and shows as a constant tilt.
+- **On this 1S that tilt is about 0.2 to 0.3 degrees, too small to act on.** The displays' roll against the sensor
+  is -0.09 and -0.19 degrees (`display.target_q_left_display`, `target_q_right_display`, about z). The
+  accelerometer's factory offset is 0.007, 0.012, 0.020 (`accel_bias`), with its scale 1 and no turn against the
+  gyro; read as m/s2 (its noise, `accel_std` 0.017, is only believable in that unit) it tilts gravity by 0.14
+  degrees at most. Applying it would gain a tenth of a degree.
+- **The mount is not applied on the One family, as on Android**, which trusts the factory's only on the Aura
+  (GlassesProfile.factoryMountChecked) and otherwise uses a level calibration made by the wearer, which iOS has
+  not got. With a degree or less on this 1S, nothing is lost here; a One Pro uses its model's pitch.
+
+### Found on the way: the two displays are aimed to meet at about 4 m
+
+The left display is turned +1.17 degrees about the vertical and the right +0.26, so they toe in by 0.91 degrees over
+their 64 mm (`target_p_left_display`, `target_p_right_display`): their middles meet about 4.0 m ahead. That is the
+distance of the glasses' own screen (the Flinger's `quad:...(..., -4.00)`). The Space draws 3D with no difference
+between the eyes at SpaceLayout.defaultDistance, 1.4 m (SpaceView.zeroParallaxM, "the glasses' own focus", the
+Android rule). If the glasses show the same pixel of both halves at 4 m, a window meant for 1.4 m is seen at about
+4 m and every depth is further than meant. Unverified: what the glasses' warp does with the two halves under host
+render. A test without a build: a window at the default distance, seen from 4 m and from 1.4 m off a wall; it should
+look to lie on the wall at one of them.
