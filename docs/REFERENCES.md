@@ -13,6 +13,7 @@ from any of them, and a licence that forbids it is marked.
 | [HaloneXR/halone](https://github.com/HaloneXR/halone) | Air series | Android | MIT | A 3DoF environment whose every screen is a web app. Documents the Air's HID protocol. |
 | [dripster82/ar_workspace_manager_for_xreal](https://github.com/dripster82/ar_workspace_manager_for_xreal) | XREAL | macOS | PolyForm Noncommercial | Virtual displays around the wearer. **Noncommercial licence: ideas only.** |
 | [trinly01/GlassDesk](https://github.com/trinly01/GlassDesk) | Air 2 Pro | Windows | MIT | Monitors as a curved wall, drawn on the PC from the raw HID sensor stream at 120 Hz. |
+| [ryugou/xreal-sdk-swift](https://github.com/ryugou/xreal-sdk-swift) | 1S, Eye | iOS | MIT | A Swift library for the 1S on an iPhone: the Eye's video, head tracking, the factory calibration as each eye's view, drawing in stereo. Read at a1081a9. |
 
 ## What was taken from each
 
@@ -22,6 +23,7 @@ from any of them, and a licence that forbids it is marked.
 - **xreal-linux, spatiand, halone, ar_workspace_manager_for_xreal**: read for comparison. Nothing in this repo
   credits them so far.
 - **GlassDesk**: read on 31 Dec 2026; notes below. Nothing ported yet.
+- **xreal-sdk-swift**: read on 31 Dec 2026; notes at the end. Nothing ported yet.
 
 ## GlassDesk: what is worth learning
 
@@ -80,3 +82,40 @@ Android rule). If the glasses show the same pixel of both halves at 4 m, a windo
 4 m and every depth is further than meant. Unverified: what the glasses' warp does with the two halves under host
 render. A test without a build: a window at the default distance, seen from 4 m and from 1.4 m off a wall; it should
 look to lie on the wall at one of them.
+
+## xreal-sdk-swift: what is worth learning
+
+Read on 31 Dec 2026, by way of an unverified package built on it that David brought (the bundled copy differed from
+a1081a9 in the two files its README names). It does not use host render; it draws side by side with its own head
+tracking. Not built or run here.
+
+1. **The Eye's video has been received on an iPhone.** Its authors say so for an iPhone 17 Pro Max on iOS 27.2.1, with
+   the code from before it became a package (its StatesAndLimits). Same port (52995), same start and stop (10113,
+   10114), same place for the capture time (byte 24 of the frame's header) as docs/EYE.md. Whether that time is on
+   the motion sensor's clock it lists as not confirmed; our probe (build 42) logs what is needed to tell.
+2. **Each eye's view from the factory calibration.** `display.k_left_display` and `k_right_display` are 3 by 3
+   matrices in panel pixels (fx, 0, cx; 0, fy, cy), and `display.resolution` the panel. The picture is taken to fill
+   the panel's full width and the 16:9 rows in the middle of its height: focal length fx / width and
+   fy / (width x 9/16), centre cx / width and (cy - top) / (width x 9/16), top = (height - width x 9/16) / 2. For this
+   fork's 1S (fx 2487 and 2482, fy 2466, cx 963 and 961, cy 589 and 600) that is 42.2 by 24.7 degrees an eye, the
+   same 960 / fx our host render already uses (GlassesOptics.oneHostRenderTanX). **New to us:** the centres are not
+   the panel's middle (this left eye's is 11 pixels, 0.25 degrees, above it), and each eye is turned by
+   `target_q_left_display` / `target_q_right_display` about a point `target_p_...` (sensor axes: x right, y down,
+   z forward; it flips y and z). We draw both eyes with one symmetric view.
+3. **"The two screens are 64 mm apart, turned slightly inwards, and meet about 4 m ahead"** (its typical values:
+   0.0077 rad an eye). The same 4 m as our reading of this 1S's calibration above; still to be checked by eye.
+4. **The Eye's own calibration**: `RGB_camera.device_1` gives `fc`, `cc`, `kc` (OpenCV: k1, k2, p1, p2, k3) and
+   `resolution`; its place on the glasses comes from `SLAM_camera.device_1`'s `imu_p_cam` and `imu_q_cam`, whose
+   rotation is recorded the other way round from the displays' (it negates x, y, z). The received video is the full
+   width and the middle 16:9 rows of the calibration's image. Whether the video has already had its distortion
+   removed it lists as not known.
+5. **It applies none of the sensor's factory calibration** (no accelerometer or gyro offset, no matrix) and has no
+   neck model. Its gyro offset is learnt: 1 s windows, weighted by how still each was.
+6. **Its rule on commands agrees with ours**: only requests seen to work on a 1S; an unknown one can leave the control
+   link unresponsive until the cable is replugged (it cites nikryden/Screen-XREAL-1S). Besides reads it sends
+   brightness (10012), dimming (10023) and the 2D/3D display mode (10274); this app takes none of those from it.
+7. Messages from the glasses it reads on the control link: a button (10030), a temperature (10122, sensor number and
+   degrees C), the display signal coming and going (10086).
+
+Projects it cites that have not been read here: nikryden/Screen-XREAL-1S, Skarian/one-xr, 0xcaff/xr-tools,
+SyameimaruKoa/XREAL-1S_Eye-Capture-android; and the package cites kotXio/xreal-1s-lab.
