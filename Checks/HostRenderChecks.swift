@@ -109,7 +109,7 @@ func hostRenderChecks() {
                ControlWire.boostGet, ControlWire.boostSet] {
         check(ControlWire.sendable.contains(id) && !ControlWire.forbidden.contains(id), "the test's \(id) is sendable")
     }
-    check(ControlWire.forbidden == [10079, 10325, 10326, 10327, 10328], "the forbidden ids are unchanged")
+    check(ControlWire.forbidden == [10079, 10110, 10112, 10325, 10326, 10327, 10328], "the forbidden ids are as expected")
 
     // Build 34, "Glasses hold the Space" (HostRenderLivePlan): reads 3D, Spatial Anchor and Ultrawide as it starts and
     // sends scene mode 0 as it ends, all sent by the test too; Spatial Anchor is never set. Build 35: the space mode

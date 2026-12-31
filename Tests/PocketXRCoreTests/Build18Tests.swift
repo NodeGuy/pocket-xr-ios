@@ -407,7 +407,7 @@ final class Build27Tests: XCTestCase {
         XCTAssertTrue(ControlWire.sets.contains(ControlWire.boostSet))
         XCTAssertFalse(ControlWire.sets.contains(ControlWire.boostGet))
         XCTAssertTrue(ControlWire.sendable.isDisjoint(with: ControlWire.forbidden))
-        XCTAssertEqual(ControlWire.forbidden, [10079, 10325, 10326, 10327, 10328])
+        XCTAssertEqual(ControlWire.forbidden, [10079, 10110, 10112, 10325, 10326, 10327, 10328])
     }
 
     /// One answer to request [id] (top bit clear in the answer) whose bytes after the id are [rest].

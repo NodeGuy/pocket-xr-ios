@@ -63,13 +63,30 @@ public enum ControlWire {
     /// Read when a One family control link opens. Never sent with a value.
     public static let diagonalRangeGet = 10424
 
+    /// Build 42, the Eye video probe only (docs/EYE.md): the XREAL Eye's colour video started, 0x2781 (RgbCameraStart in
+    /// XREAL's own names). An empty request: the glasses then send HEVC on TCP 52995 (EyeVideoParser) to the phone's
+    /// connection there, which has to be open already, and the stream belongs to the control connection this went out on.
+    /// From xreal-spatial-desk (tools/linux/eye_rgb.py, MIT), run there on a 1S on firmware 2.1.0. Approved by the user
+    /// on 31 Dec 2026, as an empty request only (emptyOnly). Never after 10110 and 10112 (forbidden).
+    public static let eyeVideoStart = 10113
+    /// Build 42: the Eye's colour video stopped, 0x2782 (RgbCameraStop), from the same place, approved the same day, an
+    /// empty request only. Sent whenever eyeVideoStart may have reached the glasses and its link is still open
+    /// (SettingsControl.runEyeVideoStop).
+    public static let eyeVideoStop = 10114
+
     public static let sendable: Set<Int> = [
         heartbeat, stereoGet, stereoSet, ultrawideGet, ultrawideSet, sizeRange, sizeGet, sizeSet,
         anchorGet, anchorSet, serialGet, recenter, spaceModeGet, spaceMode, sceneMode, netLog, distanceGet,
         displayModeGet, boostGet, boostSet, calibrationGet, diagonalInchesGet, diagonalRangeGet,
+        eyeVideoStart, eyeVideoStop,
     ]
-    public static let forbidden: Set<Int> = [10079, 10325, 10326, 10327, 10328]
-    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog, boostSet]
+    /// Build 42: 10110 (0x277E, RgbCameraCreate) and 10112 (0x2780, InitSetImageResolution) too: the one after the other
+    /// restarted a 1S on firmware 2.1.0 in xreal-spatial-desk. The Eye's video starts without them.
+    public static let forbidden: Set<Int> = [10079, 10110, 10112, 10325, 10326, 10327, 10328]
+    /// Build 42: sent as empty requests or not at all: rpc refuses them with a value.
+    public static let emptyOnly: Set<Int> = [eyeVideoStart, eyeVideoStop]
+    public static let sets: Set<Int> = [stereoSet, ultrawideSet, sizeSet, anchorSet, recenter, spaceMode, sceneMode, netLog, boostSet,
+                                        eyeVideoStart, eyeVideoStop]
 
     public enum WireError: Error { case notSendable(Int) }
 
@@ -179,6 +196,7 @@ public enum ControlWire {
 
     public static func rpc(_ type: Int, _ id: UInt32, _ request: [UInt8] = []) throws -> [UInt8] {
         guard sendable.contains(type), !forbidden.contains(type) else { throw WireError.notSendable(type) }
+        guard request.isEmpty || !emptyOnly.contains(type) else { throw WireError.notSendable(type) }
         let pb = pbMessage(3, request)
         let idBytes = [UInt8(id >> 24 & 0xFF), UInt8(id >> 16 & 0xFF), UInt8(id >> 8 & 0xFF), UInt8(id & 0xFF)]
         return header(type, 4 + pb.count) + idBytes + pb
@@ -194,6 +212,9 @@ public enum ControlWire {
     public static func recenterFrame(_ id: UInt32) throws -> [UInt8] { try rpc(recenter, id) }
     public static func sceneModeFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(sceneMode, id, pbVarint(1, on ? 1 : 0)) }
     public static func netLogFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(netLog, id, pbVarint(1, on ? 1 : 0)) }
+
+    /// Build 42: the Eye's colour video on (10113) or off (10114), both empty requests.
+    public static func eyeVideoFrame(_ id: UInt32, on: Bool) throws -> [UInt8] { try rpc(on ? eyeVideoStart : eyeVideoStop, id) }
 
     /// Any screen size outside this is not believed, whatever range the glasses answer (Pocket XR's
     /// SCREEN_SIZE_LOWEST and SCREEN_SIZE_HIGHEST).

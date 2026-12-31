@@ -319,7 +319,7 @@ private func controlWireChecks() {
     // What must never be sent is refused: the display mode's set (10079), firmware (10325 to 10328), duty (10065,
     // 10066). (10281 was here as an unknown id until it became host render's scene mode, proven by xreal-spatial-desk
     // on a 1S; 10078, the display mode's read, was here until the host render test read it, read only.)
-    for forbidden in [10079, 10325, 10326, 10327, 10328, 10065, 10066, 12345] {
+    for forbidden in [10079, 10110, 10112, 10325, 10326, 10327, 10328, 10065, 10066, 12345] {
         let frame: [UInt8]? = try? ControlWire.rpc(forbidden, id)
         check(frame == nil, "message \(forbidden) is refused")
     }

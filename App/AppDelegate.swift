@@ -20,6 +20,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         HostRenderLive.shared.setUp()
         // Build 39: the field of view check's button state and ticks (Settings, under the host render test).
         FovCheck.shared.setUp()
+        // Build 42: the Eye video probe's (the same place).
+        EyeProbe.shared.setUp()
         MouseInput.shared.start()
         SelfTest.runIfAsked()
         SpaceSelfTest.runIfAsked()

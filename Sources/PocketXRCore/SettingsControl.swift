@@ -43,6 +43,9 @@ public final class SettingsControl: @unchecked Sendable {
         public var steadyNotKept = 0
         /// Control links opened so far: a new number is a new link (host render stops on one).
         public var linksOpened = 0
+        /// Build 42: how the newest control link was reached (ControlLink.via), for a second connection on the same
+        /// interface (the Eye video probe's, GlassesNet.open(port:asControlLink:)). Empty before any link.
+        public var linkVia = ""
         /// The One's space mode (10421, read only) as last read: at link open and, since build 35, every few seconds
         /// while "Glasses hold the Space" is on. Build 36: it is the menu's Anchor (build 35 on the 1S): 0 Anchor on, 1
         /// off (Follow). nil until answered with result 0 on this link (a refusal or no answer is not 0).
@@ -125,6 +128,9 @@ public final class SettingsControl: @unchecked Sendable {
         /// Build 39: the field of view check's glasses' log on (for control link number link, in check run run) or off,
         /// and whether it was done.
         case fovLog(on: Bool, link: Int, run: Int, done: @Sendable (Bool) -> Void)
+        /// Build 42: the Eye video probe's 10113 (on, for control link number link in probe run run) or 10114 (off), and
+        /// what was done.
+        case eyeVideo(on: Bool, link: Int, run: Int, why: String, done: @Sendable (EyeVideoSend) -> Void)
 
         /// What a job held during host render is, for the log.
         var held: String {
@@ -136,6 +142,7 @@ public final class SettingsControl: @unchecked Sendable {
             case .sceneOff: return "scene mode 0"
             case .test: return "a host render step"
             case .fovLog(let on, _, _, _): return "the field of view check's log \(on ? "on" : "off")"
+            case .eyeVideo(let on, _, _, _, _): return "the Eye's video \(on ? "on" : "off")"
             }
         }
     }
@@ -223,6 +230,8 @@ public final class SettingsControl: @unchecked Sendable {
             }
         })
         jobs.insert(.restore(done), at: 0)
+        // Build 42: and before it, 10114 if the Eye's video is on.
+        endEyeProbeLocked("the app is quitting")
         jobsLock.unlock()
     }
 
@@ -327,6 +336,12 @@ public final class SettingsControl: @unchecked Sendable {
     private var referenceEpoch = 0
     private var notedReferenceEpoch = 0
     private var fovRun = 0
+    /// Build 42: the Eye video probe (jobsLock; beginEyeProbe, eyeVideoStop): run [eyeRun] may send 10113 while
+    /// eyeWanted; eyeSentLink is the control link (State.linksOpened) 10113 went out on, set before it is sent and 0
+    /// once its 10114 is on its way or that link has closed.
+    private var eyeWanted = false
+    private var eyeRun = 0
+    private var eyeSentLink = 0
     /// When the check's reads last ended, and for which run (settings thread): a new run reads at once.
     private var lastFovReadAt = Date.distantPast
     private var fovReadRun = 0
@@ -382,18 +397,29 @@ public final class SettingsControl: @unchecked Sendable {
         // The thread ends without running what is queued: the host render test's steps are answered now, unsent.
         var unanswered = [@Sendable (TestAnswer) -> Void]()
         var fovUnanswered = [@Sendable (Bool) -> Void]()
+        var eyeUnanswered = [@Sendable (EyeVideoSend) -> Void]()
         for j in jobs {
             if case .test(_, _, let done) = j { unanswered.append(done) }
             if case .fovLog(_, _, _, let done) = j { fovUnanswered.append(done) }
+            if case .eyeVideo(_, _, _, _, let done) = j { eyeUnanswered.append(done) }
         }
         jobs.removeAll(where: { (j: Job) -> Bool in
             switch j {
-            case .test, .fovLog: return true
+            case .test, .fovLog, .eyeVideo: return true
             default: return false
             }
         })
         fovWatching = false
+        eyeWanted = false
+        let eyeOn = eyeSentLink != 0
+        eyeSentLink = 0
         jobsLock.unlock()
+        // Build 42: the link is still open, so 10114 goes out on it before it is closed here. From this thread, as the
+        // settings thread may be in the middle of something; half a second at most.
+        if eyeOn, let l = link, !l.closed {
+            _ = try? l.request("Eye video stop, as the control link is being closed", wait: 0.5) { try ControlWire.eyeVideoFrame($0, on: false) }
+        }
+        for done in eyeUnanswered { done(.notSent("the control link was stopped")) }
         for done in unanswered { done(TestAnswer(ok: false)) }
         for done in fovUnanswered { done(false) }
         // The link goes without the off path (a switch of glasses model): at least the phone stops listening.
@@ -416,10 +442,11 @@ public final class SettingsControl: @unchecked Sendable {
         // scene mode 0 run; the rest (3D or 2D, Steady mode, Ultrawide) is held, in order, until host render's scene mode 0
         // has gone out. Scene mode 0 is never held: it is the safe direction.
         // Build 39: the field of view check's log on or off too (it never starts while host render runs, and its on
-        // sends nothing while testLive is set: runFovLog).
+        // sends nothing while testLive is set: runFovLog). Build 42: and the Eye video probe's, by the same rule
+        // (runEyeVideoStart): its 10114 goes out ahead of host render's steps (endEyeProbeLocked).
         func allowed(_ j: Job) -> Bool {
             switch j {
-            case .test, .restore, .sceneOff, .fovLog: return true
+            case .test, .restore, .sceneOff, .fovLog, .eyeVideo: return true
             default: return false
             }
         }
@@ -547,6 +574,8 @@ public final class SettingsControl: @unchecked Sendable {
             case .sceneOff: sendSceneModeOff()
             case .test(let step, let run, let done): done(runTest(step, run: run))
             case .fovLog(let on, let want, let run, let done): done(runFovLog(on: on, link: want, run: run))
+            case .eyeVideo(let on, let want, let run, let why, let done):
+                done(on ? runEyeVideoStart(link: want, run: run) : runEyeVideoStop(why))
             }
             state.busy = false
             publish()
@@ -572,6 +601,15 @@ public final class SettingsControl: @unchecked Sendable {
         link = l
         linkOpenedAt = Date()
         state.linksOpened += 1
+        state.linkVia = l.via
+        // Build 42: the Eye's video belonged to the link that closed.
+        jobsLock.lock()
+        let eyeLost = eyeSentLink != 0
+        eyeSentLink = 0
+        jobsLock.unlock()
+        if eyeLost {
+            plog("eye probe: the control link 10113 went out on has closed, so 10114 was not sent (the video ends with that link)")
+        }
         // Build 36: the space mode (Anchor) is not known on a new link until it answers. Build 39: nor the glasses' own
         // picture, and the field of view check's reads start afresh.
         state.oneSpaceMode = nil
@@ -1424,6 +1462,7 @@ extension SettingsControl {
         jobsLock.lock()
         testRun += 1; testOver = false; testLive = true; holdRun = testRun; testRecordShown = false; liveSession = false
         heldSaid = false
+        endEyeProbeLocked("the host render test is starting")
         jobsLock.unlock()
     }
 
@@ -1437,6 +1476,7 @@ extension SettingsControl {
         jobsLock.lock()
         testRun += 1; testOver = false; liveSession = true
         if !testLive { testRecordShown = false; heldSaid = false }
+        endEyeProbeLocked("host render (Glasses hold the Space) is starting")
         let run = testRun
         jobsLock.unlock()
         return run
@@ -1964,6 +2004,7 @@ extension SettingsControl {
         jobsLock.lock()
         fovRun += 1
         fovWatching = true
+        endEyeProbeLocked("the field of view check is starting")
         let run = fovRun
         jobsLock.unlock()
         return run
@@ -2291,5 +2332,115 @@ extension SettingsControl {
         // Build 40, fourth review: cut short by a queued job before it counted: the app's ask stands again.
         if wasSoon, !counted, !pictureKeepWanted { withPictureBook { $0.passGaveWay() } }
         if changed { publish() }
+    }
+}
+
+// MARK: Build 42: the Eye video probe
+
+extension SettingsControl {
+    /// What became of 10113 or 10114.
+    public enum EyeVideoSend: Equatable, Sendable {
+        /// It went out at [at] (host seconds, ProcessInfo.systemUptime); [result] is the glasses' answer, nil for none.
+        case sent(at: Double, result: Int?)
+        /// Nothing was sent, and why.
+        case notSent(String)
+    }
+
+    /// The Eye video probe is starting (EyeProbe): its 10113 may be sent (eyeVideoStart) until eyeVideoStop, or until
+    /// host render, its test, the field of view check or a quit begins. The probe's run number; nil, and nothing may be
+    /// sent, on glasses not of the One family and while any of those is under way.
+    public func beginEyeProbe() -> Int? {
+        jobsLock.lock(); defer { jobsLock.unlock() }
+        guard glasses.family == .one, !stopped, !leaving, !testLive, testOver, !fovWatching else { return nil }
+        eyeRun += 1
+        eyeWanted = true
+        return eyeRun
+    }
+
+    /// Queues 10113 (the Eye's colour video on) for control link number [link] in probe run [run], after whatever is
+    /// queued already. The phone's connection to 52995 has to be open by now. [done] is called on the settings thread (or
+    /// by stop()) with what was done.
+    public func eyeVideoStart(link: Int, run: Int, done: @escaping @Sendable (EyeVideoSend) -> Void) {
+        jobsLock.lock()
+        jobs.append(.eyeVideo(on: true, link: link, run: run, why: "", done: done))
+        jobsLock.unlock()
+    }
+
+    /// The probe has ended: a 10113 still queued sends nothing, and 10114 goes out next, ahead of everything queued, if
+    /// 10113 went out and its link is still open. [done] as eyeVideoStart's.
+    public func eyeVideoStop(run: Int, done: @escaping @Sendable (EyeVideoSend) -> Void) {
+        jobsLock.lock()
+        if run == eyeRun { eyeWanted = false }
+        jobs.insert(.eyeVideo(on: false, link: 0, run: run, why: "", done: done), at: 0)
+        jobsLock.unlock()
+    }
+
+    /// With jobsLock held: something the probe can't run beside is starting ([why]): no 10113 from now on, and a 10114 is
+    /// queued ahead of everything (that something's own steps come after it), if one may be due. The app's EyeProbe sees
+    /// the same and ends too; its own stop then finds nothing left to send.
+    private func endEyeProbeLocked(_ why: String) {
+        guard eyeWanted || eyeSentLink != 0 else { return }
+        eyeWanted = false
+        jobs.insert(.eyeVideo(on: false, link: 0, run: eyeRun, why: why, done: { _ in }), at: 0)
+    }
+
+    /// 10113, only for the probe run under way, on the One family's control link number [want], with none of what it
+    /// can't run beside under way (looked at again after the gap between sets). From the moment before it goes out a 10114
+    /// is due (eyeSentLink), whatever is answered.
+    private func runEyeVideoStart(link want: Int, run: Int) -> EyeVideoSend {
+        func wanted() -> Bool {
+            jobsLock.lock(); defer { jobsLock.unlock() }
+            return eyeWantedLocked(run)
+        }
+        let off = "the probe has ended, or something it can't run beside has started"
+        guard wanted() else { return .notSent(off) }
+        guard let l = link, !l.closed, want == state.linksOpened else {
+            return .notSent("no control link number \(want) (now number \(state.linksOpened))")
+        }
+        paceSet()
+        guard !l.closed else { return .notSent("the control link closed") }
+        jobsLock.lock()
+        let go = eyeWantedLocked(run)
+        if go { eyeSentLink = want }
+        jobsLock.unlock()
+        guard go else { return .notSent(off) }
+        let at = ProcessInfo.processInfo.systemUptime
+        let a: ControlWire.Answer? = (try? l.request("Eye video start (empty)") { try ControlWire.eyeVideoFrame($0, on: true) }) ?? nil
+        lastSetAt = Date()
+        return .sent(at: at, result: a?.result)
+    }
+
+    /// With jobsLock held: whether probe run [run] may send 10113.
+    private func eyeWantedLocked(_ run: Int) -> Bool {
+        eyeWanted && run == eyeRun && glasses.family == .one && !stopped && !leaving && !testLive && testOver && !fovWatching
+    }
+
+    /// 10114, if 10113 went out on the link open now and none has gone since: after the usual gap between sets, and once
+    /// more if it isn't answered. [why]: what ended the probe, when it wasn't the app's own stop.
+    private func runEyeVideoStop(_ why: String) -> EyeVideoSend {
+        let nothing = EyeVideoSend.notSent("no 10113 is out (none was sent, its 10114 has gone already, or its link closed)")
+        jobsLock.lock()
+        let due = eyeSentLink
+        jobsLock.unlock()
+        guard due != 0 else { return nothing }
+        if !why.isEmpty { plog("eye probe: \(why): the Eye's video is stopped first (10114)") }
+        paceSet()
+        jobsLock.lock()
+        let sent = eyeSentLink
+        eyeSentLink = 0
+        jobsLock.unlock()
+        guard sent != 0 else { return nothing }
+        guard let l = link, !l.closed, sent == state.linksOpened else {
+            plog("eye probe: the control link 10113 went out on has closed, so 10114 can't be sent (the video ends with that link)")
+            return .notSent("the control link 10113 went out on has closed; the video ends with it")
+        }
+        let at = ProcessInfo.processInfo.systemUptime
+        var result: Int?
+        for _ in 1...2 where result == nil && !l.closed {
+            let a: ControlWire.Answer? = (try? l.request("Eye video stop (empty)") { try ControlWire.eyeVideoFrame($0, on: false) }) ?? nil
+            result = a?.result
+        }
+        lastSetAt = Date()
+        return .sent(at: at, result: result)
     }
 }

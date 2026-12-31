@@ -17,7 +17,7 @@ import Foundation
 ///   length across, pixels; one alone if only one is there), for the field of view check's model of the glasses' own
 ///   picture (GlassesOptics.monitorQuad). Nothing the app draws depends on it.
 /// - [lines]: the IMU's and the displays' small values as they are, for the log, so a report shows what else there
-///   is (an accelerometer matrix, offsets). The serial is left out.
+///   is (an accelerometer matrix, offsets). The serial is left out. Build 42: the XREAL Eye's cameras too, when on.
 public struct FactoryCalibration: Equatable, Sendable {
     public var gyroMatrix: [Double]?
     public var displayLeft: [Double]?
@@ -62,6 +62,15 @@ public struct FactoryCalibration: Equatable, Sendable {
             lines += wrapped("display: ", items(display, prefix: "", depth: 1))
         } else {
             lines.append("no display")
+        }
+        // Build 42: with the XREAL Eye clipped on, its cameras' calibration too (the colour camera, and the grey tracking
+        // camera with its pose in the IMU's frame), logged only (docs/EYE.md).
+        for camera in ["RGB_camera", "SLAM_camera"] {
+            if let part = root[camera] as? [String: Any], let device = part["device_1"] as? [String: Any] {
+                lines += wrapped("\(camera).device_1: ", items(device, prefix: "", depth: 2))
+            } else {
+                lines.append("no \(camera).device_1" + (root[camera] == nil ? " (there with the XREAL Eye clipped on)" : ""))
+            }
         }
         if let m = matrix, m.count == 9 {
             lines.append(matrixLine(m))
@@ -163,7 +172,7 @@ public struct FactoryCalibration: Equatable, Sendable {
             let name: String = prefix + key
             let lower: String = key.lowercased()
             // Anything that may name this pair of glasses: a serial, an id, a code, an address.
-            if lower == "fsn" || lower == "sn" || lower.contains("serial") || lower == "id" || lower.hasSuffix("_id") || lower.contains("uuid")
+            if lower.hasSuffix("sn") || lower.contains("serial") || lower == "id" || lower.hasSuffix("_id") || lower.contains("uuid")
                 || lower.contains("code") || lower.contains("mac") || lower.contains("addr") {
                 out.append("\(name) = (left out)")
                 continue

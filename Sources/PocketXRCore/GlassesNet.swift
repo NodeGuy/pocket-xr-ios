@@ -137,6 +137,23 @@ public enum GlassesNet {
         throw last
     }
 
+    /// Build 42: opens [port] on the glasses on the very route the control link is on ([via], ControlLink.via: "en3
+    /// (169.254.2.10 -> 169.254.2.1)", bound to that interface, or "169.254.2.1, unbound"), and on no other: the Eye's
+    /// video goes with its control connection. One try of [timeoutS]; throws when the interface is gone or it isn't reached.
+    public static func open(port: UInt16, asControlLink via: String, timeoutS: Double, readTimeoutS: Double) throws -> Int32 {
+        guard let to = target(via: via, routes: routes()) else { throw NetError.closed }
+        return try connect(host: to.host, port: port, route: to.route, timeoutS: timeoutS, readTimeoutS: readTimeoutS)
+    }
+
+    /// Where [via] (as open(port:log:) describes it) leads, among [routes]; nil when its interface isn't there any more.
+    static func target(via: String, routes: [Route]) -> (host: String, route: Route?)? {
+        if let r = routes.first(where: { $0.description == via }) { return (r.glasses, r) }
+        let tail = ", unbound"
+        guard via.hasSuffix(tail) else { return nil }
+        let host = String(via.dropLast(tail.count))
+        return ["169.254.2.1", "169.254.1.1"].contains(host) ? (host, nil) : nil
+    }
+
     /// Writes all of [bytes]; throws when the link is gone.
     public static func send(_ fd: Int32, _ bytes: [UInt8]) throws {
         var sent = 0

@@ -210,7 +210,7 @@ final class Build40Tests: XCTestCase {
             XCTAssertTrue(ControlWire.sendable.contains(type))
             XCTAssertFalse(ControlWire.sets.contains(type), "read only")
         }
-        XCTAssertEqual(ControlWire.forbidden, [10079, 10325, 10326, 10327, 10328])
+        XCTAssertEqual(ControlWire.forbidden, [10079, 10110, 10112, 10325, 10326, 10327, 10328])
         // Build 40, third review: the exact set, as build 39 left it: nothing added.
         XCTAssertEqual(ControlWire.sendable, [
             ControlWire.heartbeat, ControlWire.stereoGet, ControlWire.stereoSet, ControlWire.ultrawideGet,
@@ -219,6 +219,8 @@ final class Build40Tests: XCTestCase {
             ControlWire.spaceMode, ControlWire.sceneMode, ControlWire.netLog, ControlWire.distanceGet,
             ControlWire.displayModeGet, ControlWire.boostGet, ControlWire.boostSet, ControlWire.calibrationGet,
             ControlWire.diagonalInchesGet, ControlWire.diagonalRangeGet,
+            // Build 42, the Eye video probe.
+            ControlWire.eyeVideoStart, ControlWire.eyeVideoStop,
         ])
         XCTAssertTrue(ControlWire.sendable.isDisjoint(with: ControlWire.forbidden))
         XCTAssertThrowsError(try ControlWire.rpc(10079, 0x8000_0001), "EDID stays refused")

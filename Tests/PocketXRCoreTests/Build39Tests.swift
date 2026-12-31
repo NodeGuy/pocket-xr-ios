@@ -15,7 +15,7 @@ final class Build39Tests: XCTestCase {
             XCTAssertFalse(ControlWire.forbidden.contains(type))
         }
         XCTAssertTrue(ControlWire.sendable.isDisjoint(with: ControlWire.forbidden))
-        XCTAssertEqual(ControlWire.forbidden, [10079, 10325, 10326, 10327, 10328])
+        XCTAssertEqual(ControlWire.forbidden, [10079, 10110, 10112, 10325, 10326, 10327, 10328])
         XCTAssertThrowsError(try ControlWire.rpc(10079, 0x8000_0001), "EDID stays refused")
         // Empty requests: type, length 6, the id, field 3 empty.
         XCTAssertEqual(try ControlWire.rpc(ControlWire.diagonalInchesGet, 0x8000_0001), [0x28, 0xB9, 0, 0, 0, 6, 0x80, 0, 0, 1, 0x1A, 0x00])

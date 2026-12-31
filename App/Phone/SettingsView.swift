@@ -24,6 +24,7 @@ struct SettingsView: View {
     @ObservedObject var hostRenderTest = HostRenderTest.shared
     @ObservedObject var hostRenderLive = HostRenderLive.shared
     @ObservedObject var fovCheck = FovCheck.shared
+    @ObservedObject var eyeProbe = EyeProbe.shared
     @Environment(\.dismiss) private var dismiss
     @State private var exporting: JSONFile?
     @State private var exportName = ""
@@ -140,6 +141,7 @@ struct SettingsView: View {
                         .padding(.bottom, 4)
                 }
                 fovCheckRows
+                eyeProbeRows
                 hostRenderTimingRows
             }
             .themedCard(padding: 14)
@@ -188,6 +190,36 @@ struct SettingsView: View {
             }
             if !fovCheck.status.isEmpty {
                 Text(fovCheck.status)
+                    .font(.footnote).foregroundStyle(Theme.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+
+    /// Developer, build 42: the Eye video probe (EyeProbe), 10 s of the XREAL Eye's video read and logged. Pressed again,
+    /// it stops. Only on the One family with the control link up, and not while the host render test, host render itself or
+    /// the field of view check runs (the line under it says why).
+    private var eyeProbeRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CardDivider()
+            RowButton(symbol: "video",
+                      title: eyeProbe.running ? L("Stop the Eye video probe") : L("Eye video probe (10 s)")) {
+                eyeProbe.press()
+            }
+            .disabled(!eyeProbe.running && eyeProbe.unavailable != nil)
+            Text(L("Needs the XREAL Eye clipped on. Reads the camera's video for 10 s and logs its size and timing; nothing is saved or shown"))
+                .font(.footnote).foregroundStyle(Theme.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+            if !eyeProbe.running, let why = eyeProbe.unavailable {
+                Text(why)
+                    .font(.footnote).foregroundStyle(Theme.ink3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+            }
+            if !eyeProbe.status.isEmpty {
+                Text(eyeProbe.status)
                     .font(.footnote).foregroundStyle(Theme.ink2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 4)

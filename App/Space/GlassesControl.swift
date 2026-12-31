@@ -164,6 +164,33 @@ final class GlassesControl {
             DispatchQueue.main.asyncAfter(deadline: .now() + timeoutS) { once.resume(nil) }
         }
     }
+
+    // MARK: Build 42: the Eye video probe (EyeProbe)
+
+    /// The probe is starting (SettingsControl.beginEyeProbe): its run number, nil when it may not or with no control link.
+    func beginEyeProbe() -> Int? { control?.beginEyeProbe() }
+
+    /// 10113 (for control link number [link], probe run [run]) on the settings thread in turn with everything else; waits up
+    /// to [timeoutS] for what was done. nil with no control link or no answer in time (the job may still run later, and
+    /// sends nothing once eyeVideoStop was called).
+    func eyeVideoStart(link: Int, run: Int, timeoutS: Double) async -> SettingsControl.EyeVideoSend? {
+        guard let c = control else { return nil }
+        return await withCheckedContinuation { (k: CheckedContinuation<SettingsControl.EyeVideoSend?, Never>) in
+            let once = ResumeOnce(k)
+            c.eyeVideoStart(link: link, run: run) { r in once.resume(r) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeoutS) { once.resume(nil) }
+        }
+    }
+
+    /// The probe has ended: 10114 next on the settings thread, if it is due; waited for as eyeVideoStart is.
+    func eyeVideoStop(run: Int, timeoutS: Double) async -> SettingsControl.EyeVideoSend? {
+        guard let c = control else { return nil }
+        return await withCheckedContinuation { (k: CheckedContinuation<SettingsControl.EyeVideoSend?, Never>) in
+            let once = ResumeOnce(k)
+            c.eyeVideoStop(run: run) { r in once.resume(r) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeoutS) { once.resume(nil) }
+        }
+    }
 }
 
 /// Whether the Space wants the glasses in 3D side by side (read on the glasses' settings thread).
