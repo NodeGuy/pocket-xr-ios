@@ -184,7 +184,7 @@ final class AccelCheckRun: ObservableObject {
         if kind == .noFactoryValue {
             return factoryRead ? L("The glasses' factory calibration has no usable offset, so this run only measures theirs. Finish when you like")
                 : factoryDropped ? L("The glasses' factory calibration was read but not kept, so this run only measures the offset. Finish when you like")
-                : L("The glasses' factory calibration wasn't read, so this run will only measure the offset. Finish when you like")
+                : L("The glasses' factory calibration hasn't been read yet, so this run would only measure the offset. Finish when you like")
         }
         if let verdict, !verdict.moreMayHelp {
             return L("The factory's offset is too small for a sure answer, and more positions won't change that: finish the check")
