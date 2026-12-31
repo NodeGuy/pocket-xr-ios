@@ -16,6 +16,9 @@ import Foundation
 /// - [displayFx]: build 39, the mean of `display.k_left_display[0]` and `k_right_display[0]` (the displays' focal
 ///   length across, pixels; one alone if only one is there), for the field of view check's model of the glasses' own
 ///   picture (GlassesOptics.monitorQuad). Nothing the app draws depends on it.
+/// - [accelBias]: build 43, `IMU.device_1.accel_bias` (or, if not there, `IMU.device_1.imu_intrinsics.accel_bias`), the
+///   accelerometer's offset, m/s2, as given. Not applied to anything: only what the accelerometer check compares its
+///   own measurement with (AccelCheck, docs/CALIBRATION.md).
 /// - [lines]: the IMU's and the displays' small values as they are, for the log, so a report shows what else there
 ///   is (an accelerometer matrix, offsets). The serial is left out. Build 42: the XREAL Eye's cameras too, when on.
 public struct FactoryCalibration: Equatable, Sendable {
@@ -26,6 +29,9 @@ public struct FactoryCalibration: Equatable, Sendable {
     public var lines: [String]
     /// Build 39: the displays' focal length across, pixels (see the type's comment); nil when not given or not believable.
     public var displayFx: Double? = nil
+    /// Build 43: the accelerometer's offset, x, y, z, m/s2 (see the type's comment); nil when not given or not believable.
+    /// Not in [hasParts], which decides whether a calibration is kept: that stays as it was.
+    public var accelBias: [Double]? = nil
 
     /// Whether it has anything this app can use: a gyro matrix or a display's orientation.
     public var hasParts: Bool { gyroMatrix != nil || displayLeft != nil || displayRight != nil }
@@ -93,7 +99,17 @@ public struct FactoryCalibration: Equatable, Sendable {
                          + String(format: "%.2f used by the field of view check", fx))
         }
         return FactoryCalibration(gyroMatrix: matrix.flatMap { $0.count == 9 ? $0 : nil }, displayLeft: left, displayRight: right,
-                                  targetType: type, lines: lines, displayFx: fx)
+                                  targetType: type, lines: lines, displayFx: fx,
+                                  accelBias: offset(imu?["accel_bias"]) ?? offset((imu?["imu_intrinsics"] as? [String: Any])?["accel_bias"]))
+    }
+
+    /// An accelerometer offset this large or larger on an axis isn't believed, m/s2 (a tenth of gravity: 6 degrees).
+    static let accelBiasMax = 1.0
+
+    /// Three believable numbers, else nil.
+    static func offset(_ v: Any?) -> [Double]? {
+        guard let b = numbers(v), b.count == 3, b.allSatisfy({ abs($0) < accelBiasMax }) else { return nil }
+        return b
     }
 
     /// The believable range of a display's fx, pixels (a 1S's are about 2484 on 1920 x 1200).

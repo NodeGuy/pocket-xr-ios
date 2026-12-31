@@ -247,6 +247,17 @@ final class Probe: @unchecked Sendable {
     private var streamSamples = 0
     private var streamLastAt = -Double.infinity
 
+    /// Build 43, the accelerometer check (AccelCheckRun): called on the sensor stream's thread with each read's
+    /// plausible samples, raw, after the head tracking has had them, and the seconds since the stream opened. Nil (off)
+    /// but while the check runs: all it costs then is one look at it a read, under the lock taken there anyway.
+    private var sampleWatch: (@Sendable ([ImuSample], Double) -> Void)?
+
+    /// Sets [sampleWatch], or nil to end it. A read under way may still call the old one once.
+    func watchSamples(_ watch: (@Sendable ([ImuSample], Double) -> Void)?) {
+        lock.lock(); defer { lock.unlock() }
+        sampleWatch = watch
+    }
+
     /// Build 29: the gyro's offset is kept between runs of the app, per kind of glasses (the fusion's axes), and the
     /// fusion starts from it (HeadFusion.seedBias) until the head has been still for four seconds. A fresh fusion
     /// otherwise runs on the raw gyro until then, which a head that is worn may take minutes to give.
@@ -551,12 +562,14 @@ final class Probe: @unchecked Sendable {
             let fAxes = axes
             streamSamples += samples.count
             if !samples.isEmpty { streamLastAt = now }
+            let watch = sampleWatch
             lock.unlock()
             for s in samples {
                 f.report(s, arrived: now)
                 TapReader.shared.feed(s)
                 guess.add(s)
             }
+            if let watch, !samples.isEmpty { watch(samples, now - opened) }
             if !known && guess.done {
                 known = true
                 let inUse = currentAxes

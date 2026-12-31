@@ -25,6 +25,7 @@ struct SettingsView: View {
     @ObservedObject var hostRenderLive = HostRenderLive.shared
     @ObservedObject var fovCheck = FovCheck.shared
     @ObservedObject var eyeProbe = EyeProbe.shared
+    @ObservedObject var accelCheck = AccelCheckRun.shared
     @Environment(\.dismiss) private var dismiss
     @State private var exporting: JSONFile?
     @State private var exportName = ""
@@ -142,6 +143,7 @@ struct SettingsView: View {
                 }
                 fovCheckRows
                 eyeProbeRows
+                accelCheckRows
                 hostRenderTimingRows
             }
             .themedCard(padding: 14)
@@ -220,6 +222,36 @@ struct SettingsView: View {
             }
             if !eyeProbe.status.isEmpty {
                 Text(eyeProbe.status)
+                    .font(.footnote).foregroundStyle(Theme.ink2)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+            }
+        }
+    }
+
+    /// Developer, build 43: the accelerometer check (AccelCheckRun), the glasses resting on six sides or more while their
+    /// accelerometer's own offset is measured. Pressed again, it ends and gives its verdict. Any glasses whose sensor
+    /// stream is coming (the line under it says when it isn't).
+    private var accelCheckRows: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            CardDivider()
+            RowButton(symbol: "gyroscope",
+                      title: accelCheck.running ? L("Finish the accelerometer check") : L("Accelerometer check")) {
+                accelCheck.press()
+            }
+            .disabled(!accelCheck.running && accelCheck.unavailable != nil)
+            Text(L("Take the glasses off, keep them plugged in, and rest them still for 3 seconds in at least six different positions: lenses up, lenses down on a soft cloth, upside down, on each end… The phone taps as each is taken. Nothing is sent to the glasses"))
+                .font(.footnote).foregroundStyle(Theme.ink2)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.bottom, 4)
+            if !accelCheck.running, let why = accelCheck.unavailable {
+                Text(why)
+                    .font(.footnote).foregroundStyle(Theme.ink3)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.bottom, 4)
+            }
+            if !accelCheck.status.isEmpty {
+                Text(accelCheck.status)
                     .font(.footnote).foregroundStyle(Theme.ink2)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 4)

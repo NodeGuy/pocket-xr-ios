@@ -22,6 +22,8 @@ final class AppDelegate: UIResponder, UIApplicationDelegate {
         FovCheck.shared.setUp()
         // Build 42: the Eye video probe's (the same place).
         EyeProbe.shared.setUp()
+        // Build 43: the accelerometer check's (the same place).
+        AccelCheckRun.shared.setUp()
         MouseInput.shared.start()
         SelfTest.runIfAsked()
         SpaceSelfTest.runIfAsked()
