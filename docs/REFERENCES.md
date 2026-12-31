@@ -21,7 +21,7 @@ from any of them, and a licence that forbids it is marked.
 - **pocket-xr (Android)**: the head tracking's later fixes, ported in builds 30 to 33 (docs/ANDROID-SYNC.md).
 - **xreal-linux, spatiand, halone, ar_workspace_manager_for_xreal**: read for comparison. Nothing in this repo
   credits them so far.
-- **GlassDesk**: read on 1 Jan 2027; notes below. Nothing ported yet.
+- **GlassDesk**: read on 31 Dec 2026; notes below. Nothing ported yet.
 
 ## GlassDesk: what is worth learning
 
@@ -53,7 +53,7 @@ model either. Its head tracking and its reasoning about readable text carry over
    display pixel is the sharpest it can be; larger blurs, smaller shimmers. The same sum applies to our windows and
    explains text going soft when a window is drawn much larger than its own pixels.
 
-## Checked against our code (1 Jan 2027)
+## Checked against our code (31 Dec 2026)
 
 Points 2 and 3 above, with the factory calibration this 1S reported in builds 29 to 41.
 
