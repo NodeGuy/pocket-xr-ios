@@ -243,6 +243,30 @@ final class Build43Tests: XCTestCase {
         XCTAssertNil(AccelCheck.retake(seven), "one to spare can't say which")
     }
 
+    func testAtMostThreeRetakesAreAskedFor() {
+        var fit = made(.zero)
+        fit.residualWorst = 0.02
+        fit.worstPose = 2
+        fit.without = [SIMD3<Double>?](repeating: .zero, count: 12)
+        let plain = verdict(fit)
+        func ask(_ v: AccelCheck.Verdict, _ asked: Set<Int> = [], _ again: Set<Int> = []) -> String {
+            AccelCheck.ask(fit, v, asked: asked, again: again).map { "\($0.pose)\($0.hangs ? " hangs" : "")" } ?? "nothing"
+        }
+        XCTAssertEqual(ask(plain), "2")
+        XCTAssertEqual(ask(plain, [2]), "2", "still, until it is taken again")
+        XCTAssertEqual(ask(plain, [2], [2]), "nothing")
+        XCTAssertEqual(ask(plain, [5, 6]), "2")
+        XCTAssertEqual(ask(plain, [5, 6, 7]), "nothing", "a fourth")
+        XCTAssertEqual(ask(plain, [2, 5, 6]), "2", "the third, not yet done")
+        fit.without[8] = SIMD3(0, 0, 0.02)
+        let hangs = verdict(fit)
+        XCTAssertEqual(ask(hangs), "9 hangs", "before the one that fits worst")
+        XCTAssertEqual(ask(hangs, [9], [9]), "2")
+        XCTAssertEqual(ask(hangs, [5, 6, 7], [5, 6, 7]), "nothing", "within the same limit")
+        fit.poses = 11
+        XCTAssertEqual(ask(verdict(fit)), "nothing", "not before there are enough")
+    }
+
     func testGaussSwapsRowsAndRefusesTheSingular() {
         let x = AccelCheck.gauss([[0, 2], [4, 1]], [6, 9])
         XCTAssertEqual(x?[0] ?? 0, 1.5, accuracy: 1e-12)
@@ -286,6 +310,9 @@ final class Build43Tests: XCTestCase {
         XCTAssertEqual(place(SIMD3(0, 0, 1)), up)
         XCTAssertEqual(place(SIMD3(-tan(24 * Double.pi / 180), 0, 1)), up)
         XCTAssertEqual(place(SIMD3(-tan(26 * Double.pi / 180), 0, 1)), "leaning, between \(up) and \(end)")
+        let down = AccelCheck.Side(axis: 1, positive: true).name(.one)
+        XCTAssertEqual(place(SIMD3(-0.9, 0.8, 1)), "leaning, between \(up), \(end) and \(down)", "a corner")
+        XCTAssertEqual(place(SIMD3(-0.9, 0.5, 1)), "leaning, between \(up) and \(end)")
     }
 
     // MARK: the pose finder
@@ -436,8 +463,8 @@ final class Build43Tests: XCTestCase {
     func testAlreadyCorrectedNamesTheAxisThatCantBeTold() {
         let v = verdict(made(SIMD3(0.001, -0.002, 0.001)))
         XCTAssertEqual(v.kind, .alreadyCorrected)
-        XCTAssertTrue(v.headline.contains("already corrected on y and z (none larger than 0.0040"), v.headline)
-        XCTAssertTrue(v.text.contains("none larger than 0.0040"), v.text)
+        XCTAssertTrue(v.headline.contains("already corrected on y and z (none seen, good to 0.0040"), v.headline)
+        XCTAssertTrue(v.text.contains("already corrected on y and z: none seen, good to 0.0040 m/s2"), v.text)
         XCTAssertTrue(v.text.contains("Nothing is said about x"), v.text)
         XCTAssertFalse(v.text.contains("no offset there"), v.text)
         XCTAssertTrue(v.text.contains("a tilt of 0.14 deg at most"), v.text)
@@ -490,6 +517,14 @@ final class Build43Tests: XCTestCase {
         let v = verdict(made(b, sigma: SIMD3(0.0015, 0.0015, 0.0005)))
         XCTAssertEqual(v.kind, .tooUncertain)
         XCTAssertTrue(v.headline.contains("only z reads as the factory's"), v.headline)
+        XCTAssertTrue(v.moreMayHelp)
+        XCTAssertTrue(v.text.contains("may settle it"), v.text)
+        // When z's is the only one of the factory's large enough to see, more positions can't help.
+        let lone = verdict(made(SIMD3(0, 0, 0.02)), [0.002, 0.003, 0.02])
+        XCTAssertEqual(lone.kind, .tooUncertain)
+        XCTAssertFalse(lone.moreMayHelp)
+        XCTAssertFalse(lone.text.contains("may settle it"), lone.text)
+        XCTAssertTrue(lone.text.contains("more positions won't settle it"), lone.text)
         // Two are enough, and the third keeps its "?".
         let two = verdict(made(SIMD3(0.02, 0.02, 0.03), sigma: SIMD3(0.0003, 0.0025, 0.0003)), [0.02, 0.02, 0.03])
         XCTAssertEqual(two.kind, .matches([1, 0, 1]))
@@ -506,7 +541,7 @@ final class Build43Tests: XCTestCase {
         let split = verdict(made(SIMD3(0.003, 0, factory[2])))
         XCTAssertEqual(split.kind, .neither)
         XCTAssertTrue(split.headline.contains("doesn't match the factory's"), split.headline)
-        XCTAssertTrue(split.text.contains("y has none larger than 0.0040"), split.text)
+        XCTAssertTrue(split.text.contains("y has none seen, good to 0.0040"), split.text)
         XCTAssertTrue(split.text.contains("z has the factory's, sign +"), split.text)
         XCTAssertTrue(split.text.contains("the same ones would only repeat the same errors"), split.text)
     }
@@ -537,6 +572,7 @@ final class Build43Tests: XCTestCase {
         XCTAssertEqual(v.kind, .tooUncertain)
         XCTAssertTrue(v.headline.contains("hangs on position 7 alone"), "the one that moves it most: " + v.headline)
         XCTAssertTrue(v.text.contains("take position 7 again"), v.text)
+        XCTAssertEqual(v.hinge, 7)
         // The rest too alike to fit: the answer hangs on it all the same.
         fit.without = [SIMD3<Double>?](repeating: fit.offset, count: 12)
         fit.without[10] = nil
@@ -604,6 +640,7 @@ final class Build43Tests: XCTestCase {
         let line = try XCTUnwrap(AccelCheck.fullerLine(p))
         XCTAssertTrue(line.contains("for comparison only"), line)
         XCTAssertTrue(line.contains("x and y +0.399"), line)
+        XCTAssertTrue(line.contains("with only 5 positions to spare"), line)
     }
 
     func testTheFullerFitsErrorIsTheErrorMade() throws {
@@ -630,26 +667,119 @@ final class Build43Tests: XCTestCase {
 
     // MARK: the kind of glasses
 
-    func testGravityAloneNeverTurnsAKnownOneIntoAnAura() {
-        func ruling(_ guess: HeadFusion.Axes?, _ inUse: HeadFusion.Axes, picked: Bool = false, checked: Bool = false, knownOne: Bool = false) -> AxesRuling {
-            AxesRuling.of(guess: guess, inUse: inUse, picked: picked, checked: checked, knownOne: knownOne)
+    /// One run of the app, as Probe goes through it: the kind in use, and what each opening of the stream, pick and check do.
+    private struct AppRun {
+        enum Lies { case upright, onSide, upsideDown }
+        var inUse: HeadFusion.Axes
+        var picked = false
+        var memory = AxesMemory()
+
+        init(_ saved: HeadFusion.Axes = .aura, picked: Bool = false) {
+            inUse = saved
+            self.picked = picked
         }
-        // A fresh start is as it was: gravity decides, unless the wearer has.
-        XCTAssertEqual(ruling(.aura, .one), .change(.aura))
-        XCTAssertEqual(ruling(.one, .aura), .change(.one))
-        XCTAssertEqual(ruling(.one, .one), .agrees)
-        XCTAssertEqual(ruling(nil, .one), .untold)
-        XCTAssertEqual(ruling(.aura, .one, picked: true), .picked)
-        // Known for a One, then upside down as the stream reopens.
-        XCTAssertEqual(ruling(.aura, .one, knownOne: true), .knownOne)
-        XCTAssertEqual(ruling(.one, .aura, knownOne: true), .change(.one), "back to the One is allowed")
-        // Once the accelerometer check has run, no way.
-        XCTAssertEqual(ruling(.aura, .one, checked: true), .checked)
-        XCTAssertEqual(ruling(.one, .aura, checked: true), .checked)
-        XCTAssertEqual(ruling(.one, .one, checked: true), .agrees)
-        for picked in [false, true] { for checked in [false, true] {
-            XCTAssertNotEqual(ruling(.aura, .one, picked: picked, checked: checked, knownOne: true), .change(.aura))
-        } }
+
+        /// The stream opens with these glasses lying so.
+        mutating func open(_ glasses: HeadFusion.Axes, _ lies: Lies) -> AxesRuling {
+            let other: HeadFusion.Axes = glasses == .aura ? .one : .aura
+            let guess: HeadFusion.Axes? = lies == .onSide ? nil : (lies == .upright ? glasses : other)
+            let ruling = memory.read(guess, inUse: inUse, picked: picked)
+            if case .change(let a) = ruling { inUse = a }
+            return ruling
+        }
+
+        mutating func pick(_ a: HeadFusion.Axes) {
+            inUse = a
+            picked = true
+            memory.pickedByHand()
+        }
+
+        mutating func check() { memory.checkStarted() }
+    }
+
+    /// What build 42 did with a reading (Probe at 7316337), written out: the kind after it.
+    private func before43(_ guess: HeadFusion.Axes?, _ inUse: HeadFusion.Axes, _ picked: Bool) -> AxesRuling {
+        if let g = guess {
+            if g == inUse { return .agrees } else if picked { return .picked } else { return .change(g) }
+        }
+        return .untold
+    }
+
+    func testWithoutTheCheckGravityDecidesAsBefore() {
+        let kinds: [HeadFusion.Axes] = [.one, .aura]
+        for guess in [nil, .one, .aura] as [HeadFusion.Axes?] { for inUse in kinds { for picked in [false, true] { for confirmed in [false, true] {
+            XCTAssertEqual(AxesRuling.of(guess: guess, inUse: inUse, picked: picked, checked: false, confirmed: confirmed), before43(guess, inUse, picked))
+        } } } }
+        // Any three openings, of either glasses any way up, from either saved kind, picked or not.
+        let ways: [AppRun.Lies] = [.upright, .onSide, .upsideDown]
+        let openings: [(HeadFusion.Axes, AppRun.Lies)] = kinds.flatMap { k in ways.map { (k, $0) } }
+        for saved in kinds { for picked in [false, true] { for a in openings { for b in openings { for c in openings {
+            var run = AppRun(saved, picked: picked)
+            for (glasses, lies) in [a, b, c] {
+                let was = run.inUse
+                let guess: HeadFusion.Axes? = lies == .onSide ? nil : ((lies == .upright) == (glasses == .one) ? .one : .aura)
+                XCTAssertEqual(run.open(glasses, lies), before43(guess, was, picked))
+            }
+        } } } } }
+    }
+
+    func testAWrongKindPutsItselfRightWithoutTheCheck() {
+        for (glasses, other) in [(.one, .aura), (.aura, .one)] as [(HeadFusion.Axes, HeadFusion.Axes)] {
+            // Upside down at first, then plugged in again the right way up.
+            var run = AppRun(glasses)
+            XCTAssertEqual(run.open(glasses, .upsideDown), .change(other))
+            XCTAssertEqual(run.open(glasses, .upright), .change(glasses))
+            // One pair swapped for the other.
+            XCTAssertEqual(run.open(other, .upright), .change(other))
+            XCTAssertEqual(run.open(other, .onSide), .untold)
+        }
+    }
+
+    func testAfterTheCheckAConfirmedKindStays() {
+        for (glasses, other) in [(.one, .aura), (.aura, .one)] as [(HeadFusion.Axes, HeadFusion.Axes)] {
+            for saved in [glasses, other] {
+                var run = AppRun(saved)
+                _ = run.open(glasses, .upright)
+                run.check()
+                XCTAssertEqual(run.open(glasses, .upsideDown), .checked)
+                XCTAssertEqual(run.open(glasses, .onSide), .untold)
+                XCTAssertEqual(run.open(glasses, .upright), .agrees)
+                XCTAssertEqual(run.open(glasses, .upsideDown), .checked)
+                XCTAssertEqual(run.inUse, glasses)
+            }
+        }
+    }
+
+    func testAfterTheCheckAnUnconfirmedKindCanStillBePutRight() {
+        for (glasses, other) in [(.one, .aura), (.aura, .one)] as [(HeadFusion.Axes, HeadFusion.Axes)] {
+            // On their side as the stream opened, so the saved kind was never confirmed.
+            var run = AppRun(other)
+            XCTAssertEqual(run.open(glasses, .onSide), .untold)
+            run.check()
+            XCTAssertEqual(run.open(glasses, .upright), .change(glasses))
+            // A reading from after the check confirms nothing, agreeing or not.
+            XCTAssertEqual(run.open(glasses, .upright), .agrees)
+            XCTAssertFalse(run.memory.confirmedBeforeCheck)
+            XCTAssertEqual(run.open(glasses, .upsideDown), .change(other))
+            XCTAssertEqual(run.open(glasses, .upright), .change(glasses))
+        }
+    }
+
+    func testAPickHoldsBeforeAndAfterTheCheck() {
+        for checkFirst in [false, true] {
+            var run = AppRun(.aura)
+            _ = run.open(.one, .onSide)
+            if checkFirst { run.check() }
+            run.pick(.one)
+            if !checkFirst { run.check() }
+            XCTAssertEqual(run.open(.one, .upsideDown), .picked)
+            XCTAssertEqual(run.inUse, .one)
+            // Picked with the stream open: that stream's reading still goes by there being no pick, but the check holds it.
+            run.picked = false
+            XCTAssertEqual(run.open(.one, .upsideDown), .checked)
+            run.pick(.aura)
+            XCTAssertEqual(run.open(.one, .upright), .picked)
+        }
     }
 
     func testNoFactoryValue() {
@@ -664,6 +794,7 @@ final class Build43Tests: XCTestCase {
         let tiny = verdict(made(.zero), [0.002, 0.001, -0.002])
         XCTAssertEqual(tiny.kind, .tooUncertain)
         XCTAssertTrue(tiny.text.contains("too small on every axis"), tiny.text)
+        XCTAssertFalse(tiny.moreMayHelp)
         XCTAssertEqual(verdict(made(.zero), [0, 0, 0]).kind, .tooUncertain)
     }
 

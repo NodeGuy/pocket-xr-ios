@@ -30,6 +30,8 @@ final class AccelCheckRun: ObservableObject {
     private var feed: AccelFeed?
     private var startedAt = 0.0
     private var takenSaid = 0
+    /// The positions the wearer was asked to take again (AccelCheck.ask).
+    private var asked = Set<Int>()
     /// The factory calibration has been seen this run of the app, and its accelerometer offset. Kept from when it was seen,
     /// as unplugging the glasses' control link may take it away before the end.
     private var factoryRead = false
@@ -74,6 +76,7 @@ final class AccelCheckRun: ObservableObject {
         running = true
         unavailable = nil
         takenSaid = 0
+        asked = []
         factoryRead = false
         factory = nil
         factoryDropped = false
@@ -152,26 +155,40 @@ final class AccelCheckRun: ObservableObject {
         let missing = AccelCheck.missing(r.poses)
         let axes = self.axes
         let fit = AccelCheck.fit(r.poses)
+        let verdict = fit.map { AccelCheck.verdict($0, factory: factory, axes: axes) }
+        var ask: (pose: Int, hangs: Bool)?
+        if let fit, let verdict { ask = AccelCheck.ask(fit, verdict, asked: asked, again: r.again) }
+        if let n = ask?.pose { asked.insert(n) }
         if !missing.isEmpty {
             lines.append(String(format: L("Still needed: %@"), missing.map { L($0.name(axes)) }.joined(separator: ", ")))
         } else if count < AccelCheck.posesForVerdict {
             lines.append(String(format: L("All six sides are in. Still needed: %ld more, leaning in between"), AccelCheck.posesForVerdict - count))
-        } else {
-            lines.append(enough(count, fit))
+        } else if ask?.hangs != true {
+            // Which position to take again says it better.
+            lines.append(enough(count, verdict))
         }
         if let fit {
             lines.append(String(format: fit.enough ? L("Offset: %@ m/s²") : L("Offset so far, not an answer yet: %@ m/s²"), AccelCheck.show(fit.offset)))
-            if let n = AccelCheck.retake(fit, again: r.again), r.poses.indices.contains(n - 1) {
-                lines.append(String(format: L("Position %ld (%@) fits worst; rest the glasses that way again to retake it"), n,
-                                    L(AccelCheck.place(r.poses[n - 1], axes))))
+            if let ask, r.poses.indices.contains(ask.pose - 1) {
+                lines.append(String(format: ask.hangs ? L("The answer hangs on position %ld (%@): rest the glasses that way again")
+                                        : L("Position %ld (%@) fits worst; rest the glasses that way again to retake it"),
+                                    ask.pose, L(AccelCheck.place(r.poses[ask.pose - 1], axes))))
             }
         }
         return lines.joined(separator: "\n")
     }
 
     /// Whether to finish now, with every side in and as many poses as a verdict takes: by what the verdict would be.
-    private func enough(_ count: Int, _ fit: AccelCheck.Fit?) -> String {
-        let kind = fit.map { AccelCheck.verdict($0, factory: factory, axes: axes).kind }
+    private func enough(_ count: Int, _ verdict: AccelCheck.Verdict?) -> String {
+        let kind = verdict?.kind
+        if kind == .noFactoryValue {
+            return factoryRead ? L("The glasses' factory calibration has no usable offset, so this run only measures theirs. Finish when you like")
+                : factoryDropped ? L("The glasses' factory calibration was read but not kept, so this run only measures the offset. Finish when you like")
+                : L("The glasses' factory calibration wasn't read, so this run will only measure the offset. Finish when you like")
+        }
+        if let verdict, !verdict.moreMayHelp {
+            return L("The factory's offset is too small for a sure answer, and more positions won't change that: finish the check")
+        }
         guard let kind, kind != .notEnough, kind != .tooUncertain else {
             // Too uncertain with this many: likely the sensor's axes, which the log's fuller fit shows.
             return kind == .tooUncertain && count >= AccelCheck.posesEnough

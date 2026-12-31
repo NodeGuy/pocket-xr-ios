@@ -938,9 +938,10 @@ struct StaticDetector {
     }
 }
 
-/// Build 43: what a reading of gravity as the sensor stream opens may do to the kind of glasses in use. The kind decides
-/// what the control link sends them (an Aura's settings or a One's), so gravity alone must not turn a One into an Aura:
-/// a One lying upside down reads just as an Aura worn upright, and the stream reopens whenever its cable or network does.
+/// What a reading of gravity as the sensor stream opens may do to the kind of glasses in use. The kind decides what the
+/// control link sends them, an Aura's settings or a One's. Without the accelerometer check (build 43) it is as it was since
+/// 0.1.1: gravity decides unless the wearer picked. The check leaves the glasses lying any way up, and a One upside down
+/// reads just as an Aura worn upright, so after it a kind that was confirmed before it stays.
 public enum AxesRuling: Equatable, Sendable {
     /// Gravity gave no answer (moving, or on their side): the kind in use stays.
     case untold
@@ -948,22 +949,43 @@ public enum AxesRuling: Equatable, Sendable {
     case agrees
     /// It doesn't, but the wearer picked the kind.
     case picked
-    /// It doesn't, but the accelerometer check runs or has run in this run of the app: the glasses are, or were left, any way
-    /// up.
+    /// It doesn't, but the accelerometer check has been started in this run of the app, and the kind was confirmed before.
     case checked
-    /// It reads like an Aura, but these were already known for a One in this run of the app (picked, or gravity said so).
-    case knownOne
     case change(HeadFusion.Axes)
 
     /// [guess]: what gravity says. [inUse]: the kind in use. [picked]: the wearer chose it. [checked]: the accelerometer check
-    /// has been started in this run of the app. [knownOne]: a One was picked, or read by gravity, in this run of the app.
-    public static func of(guess: HeadFusion.Axes?, inUse: HeadFusion.Axes, picked: Bool, checked: Bool, knownOne: Bool) -> AxesRuling {
+    /// has been started in this run of the app. [confirmed]: AxesMemory.confirmedBeforeCheck.
+    public static func of(guess: HeadFusion.Axes?, inUse: HeadFusion.Axes, picked: Bool, checked: Bool, confirmed: Bool) -> AxesRuling {
         guard let guess else { return .untold }
         if guess == inUse { return .agrees }
         if picked { return .picked }
-        if checked { return .checked }
-        if guess == .aura && knownOne { return .knownOne }
+        if checked && confirmed { return .checked }
         return .change(guess)
+    }
+}
+
+/// Build 43: what one run of the app remembers for AxesRuling (Probe keeps it under its lock).
+public struct AxesMemory: Equatable, Sendable {
+    /// The accelerometer check has been started in this run of the app.
+    public private(set) var checked = false
+    /// The kind in use was picked by hand, or a reading of gravity from before the check agreed with it or set it. One that
+    /// wasn't (they opened on their side, so the kind is only the last or the default one) may still be put right after it.
+    public private(set) var confirmedBeforeCheck = false
+
+    public init() {}
+
+    public mutating func checkStarted() { checked = true }
+
+    public mutating func pickedByHand() { confirmedBeforeCheck = true }
+
+    /// What the reading [guess] may do; one from before the check confirms the kind it leaves in use.
+    public mutating func read(_ guess: HeadFusion.Axes?, inUse: HeadFusion.Axes, picked: Bool) -> AxesRuling {
+        let ruling = AxesRuling.of(guess: guess, inUse: inUse, picked: picked, checked: checked, confirmed: confirmedBeforeCheck)
+        switch ruling {
+        case .agrees, .change: if !checked { confirmedBeforeCheck = true }
+        case .untold, .picked, .checked: break
+        }
+        return ruling
     }
 }
 

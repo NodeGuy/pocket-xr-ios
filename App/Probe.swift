@@ -257,13 +257,12 @@ final class Probe: @unchecked Sendable {
     func watchSamples(_ watch: (@Sendable ([ImuSample], Double) -> Void)?) {
         lock.lock(); defer { lock.unlock() }
         sampleWatch = watch
-        if watch != nil { checkedThisRun = true }
+        if watch != nil { axesMemory.checkStarted() }
     }
 
-    /// Build 43, for AxesRuling (under [lock]): the accelerometer check has been started in this run of the app; and these
-    /// glasses are known for a One in it, picked or read so by gravity. An Aura picked by hand takes that back.
-    private var checkedThisRun = false
-    private var knownOne = false
+    /// Build 43 (under [lock]): whether the accelerometer check has been started in this run of the app, and whether the
+    /// kind of glasses was confirmed before it.
+    private var axesMemory = AxesMemory()
 
     /// Build 29: the gyro's offset is kept between runs of the app, per kind of glasses (the fusion's axes), and the
     /// fusion starts from it (HeadFusion.seedBias) until the head has been still for four seconds. A fresh fusion
@@ -358,7 +357,7 @@ final class Probe: @unchecked Sendable {
         let mountChanged = mount != mountDeg
         let changed = axes != a
         axes = a
-        if picked { knownOne = a == .one }
+        if picked { axesMemory.pickedByHand() }
         mountDeg = mount
         if changed || mountChanged {
             fusion = HeadFusion(axes: a, mountPitchDeg: mount)
@@ -584,9 +583,7 @@ final class Probe: @unchecked Sendable {
                 let inUse = currentAxes
                 let name: (HeadFusion.Axes) -> String = { $0 == .aura ? "Aura" : "One family" }
                 lock.lock()
-                let ruling = AxesRuling.of(guess: guess.result, inUse: inUse, picked: picked, checked: checkedThisRun, knownOne: knownOne)
-                // Not from a reading taken during or after the accelerometer check, nor against the wearer's pick.
-                if guess.result == .one, !checkedThisRun, ruling == .agrees || ruling == .change(.one) { knownOne = true }
+                let ruling = axesMemory.read(guess.result, inUse: inUse, picked: picked)
                 lock.unlock()
                 switch ruling {
                 case .untold:
@@ -594,11 +591,9 @@ final class Probe: @unchecked Sendable {
                 case .agrees:
                     AppLog.line("probe: gravity reads like the \(name(inUse)) axes in use")
                 case .picked:
-                    AppLog.line("probe: gravity reads otherwise, but the \(name(inUse)) was picked; keeping it")
+                    AppLog.line("probe: gravity reads like the \(name(inUse == .aura ? .one : .aura)), but the \(name(inUse)) was picked; keeping it")
                 case .checked:
-                    AppLog.line("probe: gravity reads otherwise, but the accelerometer check has run since the app started, so the glasses may lie any way up; keeping the \(name(inUse))")
-                case .knownOne:
-                    AppLog.line("probe: gravity reads like the Aura, but these were known for a One since the app started, and a One upside down reads the same; keeping the One family. For an Aura, pick it in the setup check")
+                    AppLog.line("probe: gravity reads like the \(name(inUse == .aura ? .one : .aura)), but the \(name(inUse)) was confirmed before the accelerometer check, which leaves the glasses any way up; keeping it. If these are other glasses, pick them in the setup check")
                 case .change(let g):
                     AppLog.line("probe: gravity reads like the \(name(g)), not the \(name(inUse))")
                     setAxes(g, picked: false)

@@ -299,14 +299,18 @@ public enum AccelCheck {
     }
 
     /// Which way the glasses lay in [pose], for telling the wearer: on a side when within the finder's apartDeg of it, else
-    /// leaning between the two it is nearest to. Resting them flat for a leaning one would replace the flat one instead.
+    /// leaning between the two it is nearest to, or three when the third is nearly as near. Resting them flat for a leaning one would replace the flat one instead.
     public static func place(_ pose: AccelPose, _ axes: HeadFusion.Axes) -> String {
         let first = nearest(pose)
         guard pose.length > 0 else { return first.name(axes) }
         let a: SIMD3<Double> = pose.accel / pose.length
         if abs(a[first.axis]) >= cos(AccelPoseFinder.apartDeg * Double.pi / 180) { return first.name(axes) }
         let second: Int = (0..<3).filter { $0 != first.axis }.max { abs(a[$0]) < abs(a[$1]) } ?? first.axis
-        return "leaning, between \(first.name(axes)) and \(Side(axis: second, positive: a[second] > 0).name(axes))"
+        let third = 3 - first.axis - second
+        let name: (Int) -> String = { Side(axis: $0, positive: a[$0] > 0).name(axes) }
+        // Towards a corner: two names alone would send the wearer to the edge between them, a different position.
+        if abs(a[third]) >= 0.75 * abs(a[second]) { return "leaning, between \(first.name(axes)), \(name(second)) and \(name(third))" }
+        return "leaning, between \(first.name(axes)) and \(name(second))"
     }
 
     /// The sides no pose is on yet.
@@ -479,6 +483,20 @@ public enum AccelCheck {
         fit.spare >= 2 && fit.residualWorst > toleranceMin && !again.contains(fit.worstPose) ? fit.worstPose : nil
     }
 
+    /// The most retakes asked for in one run: past those it isn't single positions that are wrong.
+    public static let retakesMax = 3
+
+    /// The pose to ask the wearer to take again: the one the answer hangs on, else the one furthest off the fit. Only once
+    /// there are poses enough for a verdict, as earlier each new pose names another and uses up the asking. [asked]: those
+    /// asked for so far, of which there are never more than retakesMax; [again]: those taken again already.
+    public static func ask(_ fit: Fit, _ verdict: Verdict, asked: Set<Int>, again: Set<Int>) -> (pose: Int, hangs: Bool)? {
+        guard fit.enough else { return nil }
+        func may(_ n: Int) -> Bool { !again.contains(n) && (asked.contains(n) || asked.count < retakesMax) }
+        if let n = verdict.hinge, may(n) { return (n, true) }
+        if let n = retake(fit, again: again), may(n) { return (n, false) }
+        return nil
+    }
+
     // MARK: the fuller fit, for the log
 
     /// The offset with axes of any scale and any angle to each other: a fuller model to set beside the verdict's, never what
@@ -598,7 +616,7 @@ public enum AccelCheck {
                                  f.magnified, magnifiedMax)
         }
         return head + "offset \(show(f.offset)) m/s2, "
-            + (f.sigma.map { "one standard error \(plain($0))" } ?? "no position to spare to tell its error by")
+            + (f.sigma.map { "good to one standard error of \(plain($0)) with only \(f.poses - fullerUnknowns) positions to spare, so roughly" } ?? "no position to spare to tell its error by")
             + String(format: "; gravity %.4f m/s2 by the x axis; the y axis reads %+.3f %% and the z axis %+.3f %% against x; ",
                      f.gravity, (f.scaleY - 1) * 100, (f.scaleZ - 1) * 100)
             + String(format: "out of square: x and y %+.3f %%, x and z %+.3f %%, y and z %+.3f %%; ", f.xy * 100, f.xz * 100, f.yz * 100)
@@ -667,6 +685,10 @@ public enum AccelCheck {
         public var headline: String
         /// All of it in plain English, for the log.
         public var text: String
+        /// The pose the answer hangs on alone, from 1, if one.
+        public var hinge: Int? = nil
+        /// More positions could still settle it; not when the factory's offset itself is too small.
+        public var moreMayHelp = true
     }
 
     /// The tilt an offset gives gravity at most (lying square to it), degrees.
@@ -763,7 +785,7 @@ public enum AccelCheck {
         let findings: String = (0..<3).map { i -> String in
             let good = String(format: "%.4f", t[i])
             switch each[i] {
-            case .none: return "\(names[i]) has none larger than \(good)"
+            case .none: return "\(names[i]) has none seen, good to \(good)"
             case .factory(let sign): return "\(names[i]) has the factory's, sign \(sign > 0 ? "+" : "-")"
             case .other: return "\(names[i]) has one that is neither the factory's in either sign nor nothing"
             case .open: return "\(names[i]) can't be told (good to \(good), the factory's there is \(String(format: "%.4f", abs(b[i]))))"
@@ -774,7 +796,7 @@ public enum AccelCheck {
         let skewed = "Another possible reason is that the sensor's axes aren't square to each other, which this doesn't allow for; more positions may then not help. "
         if let i = hinge(fit, factory: b, each: each) {
             return Verdict(kind: .tooUncertain, headline: "Not sure: the answer hangs on position \(i) alone",
-                           text: measured + "Too uncertain to tell: the answer hangs on position \(i). Without it the offset would read differently by more than half of the factory's, or couldn't be worked out, so if that one is bad the answer is wrong. Don't apply the factory's offset on this; take position \(i) again, or add positions unlike the others. \(skewed)")
+                           text: measured + "Too uncertain to tell: the answer hangs on position \(i). Without it an axis would read more than half of the factory's offset away from its reading now, or from the value it is taken for, or no offset could be worked out at all; so if that position is bad the answer may be wrong. Don't apply the factory's offset on this; take position \(i) again, or add positions unlike the others. \(skewed)", hinge: i)
         }
         // Said to be corrected on the axes that can be told, with an offset on one that can't: neither story holds.
         let stray: [String] = there.isEmpty && !none.isEmpty ? (0..<3).filter { each[$0] == .open && beyond[$0] }.map { names[$0] } : []
@@ -788,20 +810,26 @@ public enum AccelCheck {
                            headline: tiny ? "Can't tell: the factory's offset is too small for this check to see"
                                : "Not sure enough to tell. More and different positions may help, or the sensor's axes aren't square",
                            text: measured + (tiny ? "Can't tell: the factory's offset is too small on every axis for this check to see, and as small a gain if applied. Leave it unapplied."
-                               : "Too uncertain to tell: even on \(names[largest]), the factory's largest, the measurement isn't good to half the offset. Don't apply the factory's offset on this. More and different positions, on something firm, may settle it. \(skewed)"))
+                               : "Too uncertain to tell: even on \(names[largest]), the factory's largest, the measurement isn't good to half the offset. Don't apply the factory's offset on this. More and different positions, on something firm, may settle it. \(skewed)"),
+                           moreMayHelp: !tiny)
         }
         let unsaid: String = open.isEmpty ? "" : " Nothing is said about \(list(open)): the factory's offset there is too small for a measurement this good."
         if there.isEmpty {
             let most: Double = (0..<3).filter { each[$0] == .none }.map { t[$0] }.max() ?? 0
-            let size = String(format: "none larger than %.4f", most)
+            let size = String(format: "none seen, good to %.4f", most)
             return Verdict(kind: .alreadyCorrected, headline: "The glasses' stream is already corrected on \(list(none)) (\(size) m/s²): nothing to apply",
-                           text: measured + "The stream is already corrected on \(list(none)): \(size) m/s2 was found there, and the factory's is ruled out in either sign.\(unsaid) Applying the factory's offset would put an error in: don't.")
+                           text: measured + "The stream is already corrected on \(list(none)): \(size) m/s2, and the factory's is ruled out in either sign.\(unsaid) Applying the factory's offset would put an error in: don't.")
         }
         // One axis alone reads as the factory's by chance too often when the offset drifts or the axes are out: in simulation
         // nearly every wrong "not corrected" was z's alone, with y too coarse to say.
         guard there.count > 1 else {
+            // Two axes can never be told when the factory's offset is large enough on one only.
+            let possible = (0..<3).filter { abs(b[$0]) / 2 > toleranceMin }.count > 1
             return Verdict(kind: .tooUncertain, headline: "Not sure: only \(list(there)) reads as the factory's, and one axis alone can be chance",
-                           text: measured + "Too uncertain to tell: only \(list(there)) reads as the factory's, and one axis alone can do that by chance. The factory's offset may well be in the stream, but don't apply it on this. More and different positions may settle it. \(skewed)")
+                           text: measured + "Too uncertain to tell: only \(list(there)) reads as the factory's, and one axis alone can do that by chance. The factory's offset may well be in the stream, but don't apply it on this. "
+                               + (possible ? "More and different positions may settle it. \(skewed)"
+                                  : "The factory's offset on the other axes is too small for this check to see, so more positions won't settle it."),
+                           moreMayHelp: possible)
         }
         let signs: [Int] = each.map { if case .factory(let sign) = $0 { return sign } else { return 0 } }
         let shown: String = signs.map { $0 == 0 ? "?" : ($0 > 0 ? "+" : "-") }.joined(separator: " ")
